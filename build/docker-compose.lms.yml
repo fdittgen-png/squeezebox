@@ -1,0 +1,38 @@
+# Docker Compose for Lyrion Media Server (LMS) development instance.
+#
+# Usage:
+#   docker compose -f build/docker-compose.lms.yml up -d
+#
+# Ports:
+#   9000 - LMS web interface
+#   9090 - CLI protocol (used by lms_client.py)
+#   3483 - Slim discovery protocol (TCP + UDP)
+#
+# References:
+#   https://lyrion.org/getting-started/
+#   https://hub.docker.com/r/lmscommunity/lyrionmusicserver
+
+services:
+  lms:
+    image: lmscommunity/lyrionmusicserver:latest
+    container_name: lms-dev
+    restart: unless-stopped
+    ports:
+      - "9000:9000"   # Web interface
+      - "9090:9090"   # CLI protocol
+      - "3483:3483"   # Slim discovery (TCP)
+      - "3483:3483/udp"  # Slim discovery (UDP)
+    volumes:
+      - lms-config:/config
+      - ./music:/music:ro
+      - lms-plugins:/config/Cache/InstalledPlugins
+      - lms-playlists:/playlists
+    environment:
+      - TZ=${TZ:-UTC}
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+
+volumes:
+  lms-config:
+  lms-plugins:
+  lms-playlists:
