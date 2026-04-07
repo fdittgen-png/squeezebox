@@ -1,0 +1,38 @@
+# Docker Compose for SqueezeOS build environment
+#
+# Usage:
+#   docker-compose -f build/docker-compose.yml up -d
+#   docker-compose -f build/docker-compose.yml exec build bash
+#   docker-compose -f build/docker-compose.yml run build bitbake fab4-image
+
+version: "3.8"
+
+services:
+  build:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: squeezeos-build:latest
+    container_name: squeezeos-build
+    hostname: squeezeos-build
+    volumes:
+      # Mount source tree from host
+      - ../sources:/build/sources
+      # Persist build output
+      - ../output:/build/output
+      # Cache BitBake downloads between builds
+      - bb-downloads:/build/downloads
+    environment:
+      - MACHINE=fab4
+      - DISTRO=poky
+      - BB_NUMBER_THREADS=4
+      - PARALLEL_MAKE=-j4
+      - LANG=en_US.UTF-8
+      - LC_ALL=en_US.UTF-8
+    stdin_open: true
+    tty: true
+    working_dir: /build
+
+volumes:
+  bb-downloads:
+    driver: local

@@ -1,5 +1,4 @@
-# Build artifacts
-build/
+# Build artifacts (not build/ dir which contains Dockerfiles)
 tmp/
 *.o
 *.so
