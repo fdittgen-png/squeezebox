@@ -68,6 +68,17 @@ docs/               # Technical documentation
 - [LSDP protocol (Rust)](https://github.com/coral/lsdp)
 - [Lyrion community forums](https://forums.lyrion.org/)
 
+## Documentation
+
+- [Build Guide](docs/BUILD.md) — Building the firmware from source
+- [Installation Guide](docs/INSTALL.md) — Installing firmware on the Squeezebox Touch
+- [Service Configuration](docs/SERVICES.md) — Configuring AirPlay, BluOS, Snapcast, DLNA
+- [Developer Guide](docs/DEVELOPMENT.md) — Development workflows and contributing
+- [RedBoot Bootloader](docs/REDBOOT.md) — Bootloader documentation and recovery
+- [Third-Party Licenses](docs/LICENSES.md) — License audit and compliance
+
 ## License
 
-TBD
+MIT License. See [LICENSE](LICENSE) for details.
+
+Third-party components carry their own licenses. See [docs/LICENSES.md](docs/LICENSES.md) for a full audit.
