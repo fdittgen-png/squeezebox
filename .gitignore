@@ -1,0 +1,25 @@
+# Build artifacts
+build/
+tmp/
+*.o
+*.so
+*.a
+
+# Editor/IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Claude Code
+.claude/
+.remember/

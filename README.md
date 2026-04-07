@@ -1,0 +1,73 @@
+# Squeezebox Touch Custom Firmware
+
+Custom firmware project for the Logitech Squeezebox Touch, extending the community firmware with modern streaming service integration and multi-protocol support.
+
+## Goals
+
+- Build on the existing [community firmware](https://github.com/ralph-irving/squeezeos) (SqueezeOS 9.0.1)
+- Add AirPlay receiver support (shairport-sync) for Apple Music and iOS streaming
+- Improve SqueezePlay UI for streaming service browsing via LMS plugins
+- Optionally add Snapcast client for Music Assistant compatibility
+- Optionally add UPnP/DLNA renderer capability
+- Explore BluOS API facade for BluOS controller app compatibility
+
+## Hardware Target
+
+| Component | Spec |
+|-----------|------|
+| Device | Logitech Squeezebox Touch (codename: fab4) |
+| CPU | Freescale i.MX35, ARM1136 (ARMv6), 533 MHz |
+| RAM | 128 MB DDR2 |
+| Storage | 128 MB NAND flash |
+| Display | 4.3" capacitive touchscreen, 480x272 |
+| DAC | AKM AK4420 (24-bit/96kHz, 192kHz via EDO) |
+| WiFi | Marvell 88W8686 (802.11a/b/g) |
+| Ethernet | 10/100 Base-T |
+
+## Architecture
+
+```
+Server (LMS / Music Assistant)         Squeezebox Touch (Custom Firmware)
++----------------------------------+    +----------------------------------+
+| LMS + Plugins:                   |    | SqueezePlay (native client)      |
+|   Spotty (Spotify)               |--->| AirPlay receiver (shairport-sync)|
+|   Tidal, Qobuz, Deezer          |    | Snapcast client (optional)       |
+|   YouTube, SoundCloud            |    | UPnP/DLNA renderer (optional)    |
+| Music Assistant (optional)       |    | BluOS API facade (optional)      |
++----------------------------------+    +----------------------------------+
+```
+
+## Streaming Service Support
+
+| Service | Method | Status |
+|---------|--------|--------|
+| Spotify | LMS Spotty plugin (server-side) | Planned |
+| Tidal | LMS plugin (server-side) | Planned |
+| Qobuz | LMS plugin (server-side) | Planned |
+| Deezer | LMS plugin (server-side) | Planned |
+| YouTube Music | LMS plugin (server-side) | Planned |
+| Apple Music | AirPlay receiver on Touch | Planned |
+| Amazon Music | No viable path currently | Blocked |
+
+## Project Structure
+
+```
+bluos-facade/       # BluOS API facade service
+firmware/           # Firmware build scripts and patches
+docs/               # Technical documentation
+```
+
+## Key References
+
+- [SqueezeOS source](https://github.com/ralph-irving/squeezeos)
+- [SqueezePlay UI source](https://github.com/ralph-irving/squeezeos-squeezeplay)
+- [Community firmware releases](https://sourceforge.net/projects/lmsclients/files/squeezeos/)
+- [SqueezeOS build instructions](https://wiki.lyrion.org/index.php/SqueezeOS_Build_Instructions)
+- [shairport-sync](https://github.com/mikebrady/shairport-sync)
+- [BluOS Custom Integration API](https://bluos.io/wp-content/uploads/2025/06/BluOS-Custom-Integration-API_v1.7.pdf)
+- [LSDP protocol (Rust)](https://github.com/coral/lsdp)
+- [Lyrion community forums](https://forums.lyrion.org/)
+
+## License
+
+TBD
