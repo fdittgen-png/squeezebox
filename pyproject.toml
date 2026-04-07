@@ -1,0 +1,16 @@
+[project]
+name = "squeezebox-tools"
+version = "0.1.0"
+description = "Build tools for Squeezebox Touch custom firmware"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-cov>=4.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
