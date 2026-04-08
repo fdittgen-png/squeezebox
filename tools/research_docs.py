@@ -11,8 +11,9 @@ References:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 
 # ---------------------------------------------------------------------------
@@ -254,6 +255,252 @@ def generate_research_summary() -> str:
             ])
 
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Validation tracking
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ValidationResult:
+    """Result of a validation test for a research finding."""
+    topic: ResearchTopic
+    test_name: str
+    tested: bool
+    result: str
+    tested_date: str
+    notes: str = ""
+
+
+VALIDATION_TESTS: Dict[ResearchTopic, List[str]] = {
+    ResearchTopic.AMAZON_MUSIC: [
+        "AirPlay from iPhone",
+        "Alexa Cast discovery",
+        "Music Assistant path",
+    ],
+    ResearchTopic.KERNEL_PORT: [
+        "Mainline i.MX35 support check",
+        "Binary blob dependency audit",
+    ],
+    ResearchTopic.BLUOS_PROTOCOL: [
+        "Wireshark capture between real devices",
+        "Packet format analysis",
+    ],
+    ResearchTopic.HOME_ASSISTANT: [
+        "LMS integration discovery",
+        "Media player entity test",
+        "Automation trigger test",
+    ],
+}
+
+
+def run_amazon_music_tests() -> List[ValidationResult]:
+    """Document test procedures and expected outcomes for Amazon Music paths.
+
+    Returns list of ValidationResult documenting what should be tested
+    and expected outcomes for each Amazon Music integration path.
+
+    Returns:
+        List of ValidationResult with test procedures and expectations.
+    """
+    today = datetime.now().strftime("%Y-%m-%d")
+    results: List[ValidationResult] = []
+
+    results.append(ValidationResult(
+        topic=ResearchTopic.AMAZON_MUSIC,
+        test_name="AirPlay from iPhone",
+        tested=False,
+        result="not_tested",
+        tested_date=today,
+        notes=(
+            "Procedure: Install shairport-sync on Touch, open Amazon Music on "
+            "iPhone, select AirPlay output, verify audio playback. "
+            "Expected: Audio streams via AirPlay at up to 44.1kHz/16-bit."
+        ),
+    ))
+
+    results.append(ValidationResult(
+        topic=ResearchTopic.AMAZON_MUSIC,
+        test_name="Alexa Cast discovery",
+        tested=False,
+        result="not_tested",
+        tested_date=today,
+        notes=(
+            "Procedure: Set up Echo device on same network as Touch, open "
+            "Amazon Music app, attempt to cast to Echo, verify if LMS can "
+            "receive forwarded audio. Expected: Indirect path only, requires "
+            "Echo hardware."
+        ),
+    ))
+
+    results.append(ValidationResult(
+        topic=ResearchTopic.AMAZON_MUSIC,
+        test_name="Music Assistant path",
+        tested=False,
+        result="not_tested",
+        tested_date=today,
+        notes=(
+            "Procedure: Install Music Assistant in Home Assistant, configure "
+            "Amazon Music provider (browser auth), configure Snapcast output, "
+            "verify Touch can receive Snapcast stream. Expected: Working but "
+            "requires HA infrastructure."
+        ),
+    ))
+
+    return results
+
+
+def run_kernel_port_analysis() -> List[ValidationResult]:
+    """Check mainline kernel git log for i.MX35 references.
+
+    Analyzes mainline kernel support status for the i.MX35 SoC used
+    in the Squeezebox Touch.
+
+    Returns:
+        List of ValidationResult with analysis findings.
+    """
+    today = datetime.now().strftime("%Y-%m-%d")
+    results: List[ValidationResult] = []
+
+    results.append(ValidationResult(
+        topic=ResearchTopic.KERNEL_PORT,
+        test_name="Mainline i.MX35 support check",
+        tested=False,
+        result="not_tested",
+        tested_date=today,
+        notes=(
+            "Procedure: Search mainline kernel git log for i.MX35 / imx35 "
+            "references. Check arch/arm/mach-imx/ for imx35 board support. "
+            "Verify if CONFIG_SOC_IMX35 exists in recent kernels. "
+            "Expected: Basic SoC support exists but may be incomplete for "
+            "Squeezebox Touch specific peripherals."
+        ),
+    ))
+
+    results.append(ValidationResult(
+        topic=ResearchTopic.KERNEL_PORT,
+        test_name="Binary blob dependency audit",
+        tested=False,
+        result="not_tested",
+        tested_date=today,
+        notes=(
+            "Procedure: List all kernel modules on running Touch system via "
+            "'lsmod'. Identify proprietary .ko files without source. Check "
+            "WiFi driver (8686) for binary dependencies. Check audio codec "
+            "driver. Expected: WiFi driver is primary blocker, audio codec "
+            "may have mainline equivalent."
+        ),
+    ))
+
+    return results
+
+
+def generate_validation_report(results: List[ValidationResult]) -> str:
+    """Generate a markdown validation report with test matrix.
+
+    Args:
+        results: List of ValidationResult objects to report on.
+
+    Returns:
+        Markdown-formatted report string with test matrix.
+    """
+    lines = [
+        "# Validation Test Report",
+        "",
+        f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        "",
+        "## Test Matrix",
+        "",
+        f"{'Topic':<20} {'Test':<35} {'Tested':<10} {'Result':<15}",
+        "-" * 80,
+    ]
+
+    for r in results:
+        tested = "Yes" if r.tested else "No"
+        lines.append(
+            f"{r.topic.value:<20} {r.test_name:<35} {tested:<10} {r.result:<15}"
+        )
+
+    # Summary stats
+    total = len(results)
+    tested_count = sum(1 for r in results if r.tested)
+    passed = sum(1 for r in results if r.result == "pass")
+
+    lines.extend([
+        "",
+        "## Summary",
+        "",
+        f"- Total tests: {total}",
+        f"- Tests executed: {tested_count}",
+        f"- Tests passed: {passed}",
+        f"- Tests remaining: {total - tested_count}",
+        "",
+    ])
+
+    # Detailed notes
+    lines.append("## Test Details")
+    lines.append("")
+
+    for r in results:
+        lines.extend([
+            f"### {r.topic.value}: {r.test_name}",
+            "",
+            f"- **Tested:** {'Yes' if r.tested else 'No'}",
+            f"- **Result:** {r.result}",
+            f"- **Date:** {r.tested_date}",
+            f"- **Notes:** {r.notes}",
+            "",
+        ])
+
+    return "\n".join(lines)
+
+
+def update_research_findings(
+    topic: ResearchTopic,
+    results: List[ValidationResult],
+) -> None:
+    """Update RESEARCH_FINDINGS with validated data from test results.
+
+    Modifies the global RESEARCH_FINDINGS dict in place, updating the
+    feasibility and details based on test outcomes.
+
+    Args:
+        topic: The research topic to update.
+        results: List of ValidationResult from testing.
+    """
+    finding = RESEARCH_FINDINGS.get(topic)
+    if finding is None:
+        return
+
+    tested = [r for r in results if r.tested]
+    passed = [r for r in results if r.result == "pass"]
+    failed = [r for r in results if r.result == "fail"]
+
+    if not tested:
+        return
+
+    # Update details with test results summary
+    test_summary_parts = []
+    for r in tested:
+        test_summary_parts.append(
+            f"{r.test_name}: {r.result}"
+        )
+
+    test_summary = "; ".join(test_summary_parts)
+    finding.details += (
+        f"\n\nValidation results ({len(tested)}/{len(results)} tests run): "
+        f"{test_summary}"
+    )
+
+    # Update feasibility based on results
+    if failed:
+        fail_names = [r.test_name for r in failed]
+        finding.blockers.append(
+            f"Failed tests: {', '.join(fail_names)}"
+        )
+    if passed and not failed:
+        if finding.feasibility in ("unknown", "infeasible"):
+            finding.feasibility = "feasible"
 
 
 def format_feasibility_matrix(

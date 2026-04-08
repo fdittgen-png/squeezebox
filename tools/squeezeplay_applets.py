@@ -117,8 +117,7 @@ def generate_lua_applet(config: AppletConfig, layout: ScreenLayout) -> str:
         'local Icon = require("jive.ui.Icon")',
         'local Surface = require("jive.ui.Surface")',
         '',
-        f'module(..., Framework.{config.applet_type.value}Applet)',
-        f'oo.class(_M, Applet)',
+        f'local {class_name} = oo.class({{}}, Applet)',
         '',
         f'local SCREEN_WIDTH = {layout.width}',
         f'local SCREEN_HEIGHT = {layout.height}',
@@ -128,7 +127,7 @@ def generate_lua_applet(config: AppletConfig, layout: ScreenLayout) -> str:
         f'local FONT_SIZE = {layout.font_size}',
         '',
         f'function {class_name}:init()',
-        f'    self.window = Window("window", "{config.name}")',
+        f'    self.window = Window("text_list", "{config.name}")',
         f'    self.window:setAllowScreensaver(false)',
         f'    return self',
         'end',
@@ -137,12 +136,17 @@ def generate_lua_applet(config: AppletConfig, layout: ScreenLayout) -> str:
         f'    self.window:show()',
         'end',
         '',
+        f'return {class_name}',
+        '',
     ]
     return "\n".join(lines)
 
 
 def generate_settings_applet(services: List[str]) -> str:
-    """Generate Lua code for a settings menu with toggle switches.
+    """Generate Lua code for a settings menu with checkbox toggle items.
+
+    Produces a real SqueezePlay Applet.lua using the loop.simple OO
+    model, SimpleMenu with checkbox items for each service.
 
     Args:
         services: List of service names to include as toggleable items.
@@ -161,11 +165,10 @@ def generate_settings_applet(services: List[str]) -> str:
         'local Checkbox = require("jive.ui.Checkbox")',
         'local Label = require("jive.ui.Label")',
         '',
-        'module(..., Framework.settingsApplet)',
-        'oo.class(_M, Applet)',
+        'local ServiceSettingsApplet = oo.class({}, Applet)',
         '',
-        'function ServiceSettingsApplet:init()',
-        '    self.window = Window("window", "Service Settings")',
+        'function ServiceSettingsApplet:menu(menuItem)',
+        '    local window = Window("text_list", self:string("APPLET_TITLE"))',
         '    local menu = SimpleMenu("menu")',
         '',
     ]
@@ -187,8 +190,9 @@ def generate_settings_applet(services: List[str]) -> str:
         ])
 
     lines.extend([
-        '    self.window:addWidget(menu)',
-        '    return self',
+        '    window:addWidget(menu)',
+        '    self:tieAndShowWindow(window)',
+        '    return window',
         'end',
         '',
         'function ServiceSettingsApplet:_toggleService(name, enabled)',
@@ -197,12 +201,17 @@ def generate_settings_applet(services: List[str]) -> str:
         '    log:info("Service " .. name .. " set to " .. tostring(enabled))',
         'end',
         '',
+        'return ServiceSettingsApplet',
+        '',
     ])
     return "\n".join(lines)
 
 
 def generate_browser_applet(services: List[str]) -> str:
     """Generate Lua code for a streaming service browser applet.
+
+    Produces a real SqueezePlay Applet.lua using the loop.simple OO
+    model, SimpleMenu with browse callbacks for each service.
 
     Args:
         services: List of streaming service names to browse.
@@ -221,11 +230,10 @@ def generate_browser_applet(services: List[str]) -> str:
         'local Label = require("jive.ui.Label")',
         'local Icon = require("jive.ui.Icon")',
         '',
-        'module(..., Framework.browserApplet)',
-        'oo.class(_M, Applet)',
+        'local StreamingBrowserApplet = oo.class({}, Applet)',
         '',
-        'function StreamingBrowserApplet:init()',
-        '    self.window = Window("window", "Streaming Services")',
+        'function StreamingBrowserApplet:menu(menuItem)',
+        '    local window = Window("text_list", self:string("APPLET_TITLE"))',
         '    local menu = SimpleMenu("menu")',
         '',
     ]
@@ -244,8 +252,9 @@ def generate_browser_applet(services: List[str]) -> str:
         ])
 
     lines.extend([
-        '    self.window:addWidget(menu)',
-        '    return self',
+        '    window:addWidget(menu)',
+        '    self:tieAndShowWindow(window)',
+        '    return window',
         'end',
         '',
         'function StreamingBrowserApplet:_browseService(name)',
@@ -268,7 +277,7 @@ def generate_browser_applet(services: List[str]) -> str:
         'end',
         '',
         'function StreamingBrowserApplet:_showResults(data)',
-        '    local window = Window("window", "Results")',
+        '    local window = Window("text_list", "Results")',
         '    local menu = SimpleMenu("menu")',
         '    if data and data.item_loop then',
         '        for _, item in ipairs(data.item_loop) do',
@@ -279,15 +288,17 @@ def generate_browser_applet(services: List[str]) -> str:
         '        end',
         '    end',
         '    window:addWidget(menu)',
-        '    window:show()',
+        '    self:tieAndShowWindow(window)',
         'end',
+        '',
+        'return StreamingBrowserApplet',
         '',
     ])
     return "\n".join(lines)
 
 
 def generate_applet_metadata(config: AppletConfig) -> str:
-    """Generate applet.lua metadata file content.
+    """Generate applet.lua metadata file content (legacy format).
 
     Args:
         config: Applet configuration.
@@ -315,6 +326,232 @@ def generate_applet_metadata(config: AppletConfig) -> str:
         '}}',
     ])
     return "\n".join(lines)
+
+
+def generate_applet_meta(config: AppletConfig) -> str:
+    """Generate AppletMeta.lua for a SqueezePlay applet.
+
+    Produces a proper SqueezePlay AppletMeta file using the loop.simple
+    OO model with jiveVersion, defaultSettings, and registerApplet.
+
+    Args:
+        config: Applet configuration.
+
+    Returns:
+        Lua source code for the AppletMeta.lua file.
+    """
+    title_key = config.name.upper().replace(" ", "_")
+    lines = [
+        f'-- AppletMeta for {config.name}',
+        '',
+        'local oo = require("loop.simple")',
+        'local AppletMeta = require("jive.AppletMeta")',
+        '',
+        'local meta = oo.class({}, AppletMeta)',
+        '',
+        'function meta:jiveVersion()',
+        '    return 1, 1',
+        'end',
+        '',
+        'function meta:defaultSettings()',
+        '    return {}',
+        'end',
+        '',
+        'function meta:registerApplet()',
+        f'    jiveMain:addItem(self:menuItem("appletTitle", "settings", self:string("{title_key}")))',
+        'end',
+        '',
+        'return meta',
+        '',
+    ]
+    return "\n".join(lines)
+
+
+def generate_now_playing_applet() -> str:
+    """Generate Lua code for an enhanced now-playing applet with artwork.
+
+    Returns:
+        Lua source code for the NowPlayingEnhanced applet.
+    """
+    lines = [
+        '-- Enhanced Now Playing Applet',
+        '-- Displays album artwork and track information on 480x272 screen',
+        '',
+        'local oo = require("loop.simple")',
+        'local Applet = require("jive.Applet")',
+        'local Window = require("jive.ui.Window")',
+        'local Icon = require("jive.ui.Icon")',
+        'local Label = require("jive.ui.Label")',
+        'local Group = require("jive.ui.Group")',
+        'local Framework = require("jive.ui.Framework")',
+        '',
+        'local NowPlayingEnhanced = oo.class({}, Applet)',
+        '',
+        'function NowPlayingEnhanced:menu(menuItem)',
+        '    local window = Window("text_list", self:string("APPLET_TITLE"))',
+        '    local artwork = Icon("artwork")',
+        '    local trackTitle = Label("text", "")',
+        '    local artistName = Label("text", "")',
+        '    local albumName = Label("text", "")',
+        '',
+        '    self.artwork = artwork',
+        '    self.trackTitle = trackTitle',
+        '    self.artistName = artistName',
+        '    self.albumName = albumName',
+        '',
+        '    local infoGroup = Group("group", {',
+        '        artwork = artwork,',
+        '        track = trackTitle,',
+        '        artist = artistName,',
+        '        album = albumName,',
+        '    })',
+        '',
+        '    window:addWidget(infoGroup)',
+        '    self:tieAndShowWindow(window)',
+        '    self:_subscribePlayerStatus()',
+        '    return window',
+        'end',
+        '',
+        'function NowPlayingEnhanced:_subscribePlayerStatus()',
+        '    local player = self:getPlayer()',
+        '    if not player then',
+        '        return',
+        '    end',
+        '    player:subscribe(',
+        '        "/slim/serverstatus",',
+        '        function(chunk)',
+        '            self:_updateNowPlaying(chunk.data)',
+        '        end',
+        '    )',
+        'end',
+        '',
+        'function NowPlayingEnhanced:_updateNowPlaying(data)',
+        '    if not data then return end',
+        '    if data.current_title then',
+        '        self.trackTitle:setValue(data.current_title)',
+        '    end',
+        '    if data.artist then',
+        '        self.artistName:setValue(data.artist)',
+        '    end',
+        '    if data.album then',
+        '        self.albumName:setValue(data.album)',
+        '    end',
+        '    if data.artwork_url then',
+        '        self.artwork:setStyle("artwork")',
+        '        self.artwork:setValue(Framework:loadImage(data.artwork_url))',
+        '    end',
+        'end',
+        '',
+        'return NowPlayingEnhanced',
+        '',
+    ]
+    return "\n".join(lines)
+
+
+def generate_strings_file(config: AppletConfig) -> str:
+    """Generate strings.txt localization file for a SqueezePlay applet.
+
+    Produces EN locale tab-separated format as used by SqueezePlay.
+
+    Args:
+        config: Applet configuration.
+
+    Returns:
+        strings.txt file content.
+    """
+    title_key = config.name.upper().replace(" ", "_")
+    lines = [
+        f'{title_key}',
+        f'\tEN\t{config.name}',
+        '',
+        'APPLET_TITLE',
+        f'\tEN\t{config.name}',
+        '',
+    ]
+    return "\n".join(lines)
+
+
+def validate_lua_syntax(code: str) -> List[str]:
+    """Basic Lua syntax validation checking balanced blocks.
+
+    Checks for balanced do/end, function/end, if/then/end blocks.
+    This is a best-effort heuristic, not a full parser.
+
+    Args:
+        code: Lua source code string.
+
+    Returns:
+        List of issue descriptions. Empty if no issues found.
+    """
+    issues: List[str] = []
+
+    if not code.strip():
+        issues.append("Code is empty")
+        return issues
+
+    lines = code.split("\n")
+    # Track block openers and 'end' closers
+    # Lua blocks opened by: function, do, if/then, for/do, while/do
+    # Closed by: end
+    block_depth = 0
+    for i, line in enumerate(lines, 1):
+        stripped = line.strip()
+        # Skip comments
+        if stripped.startswith("--"):
+            continue
+        # Remove inline comments
+        comment_pos = stripped.find("--")
+        if comment_pos >= 0:
+            stripped = stripped[:comment_pos].strip()
+
+        # Detect single-line if/then/end (e.g. "if x then return end")
+        is_single_line_if = (
+            "if " in stripped
+            and " then" in stripped
+            and stripped.endswith("end")
+        )
+
+        if is_single_line_if:
+            # Self-contained block, no depth change
+            continue
+
+        # Count block openers
+        # function ... / function(
+        if "function " in stripped or "function(" in stripped:
+            block_depth += 1
+        # do (standalone or at end of for/while line)
+        if stripped == "do" or stripped.endswith(" do"):
+            block_depth += 1
+        # if ... then
+        if "if " in stripped and " then" in stripped:
+            block_depth += 1
+
+        # Count block closers
+        if stripped == "end" or stripped.startswith("end,") or stripped.startswith("end)"):
+            block_depth -= 1
+
+    if block_depth > 0:
+        issues.append(f"Unbalanced blocks: {block_depth} unclosed block(s) (missing 'end')")
+    elif block_depth < 0:
+        issues.append(f"Unbalanced blocks: {abs(block_depth)} extra 'end' statement(s)")
+
+    # Check balanced parentheses
+    open_parens = code.count("(")
+    close_parens = code.count(")")
+    if open_parens != close_parens:
+        issues.append(
+            f"Unbalanced parentheses: {open_parens} opening vs {close_parens} closing"
+        )
+
+    # Check balanced braces
+    open_braces = code.count("{")
+    close_braces = code.count("}")
+    if open_braces != close_braces:
+        issues.append(
+            f"Unbalanced braces: {open_braces} opening vs {close_braces} closing"
+        )
+
+    return issues
 
 
 def validate_applet_config(config: AppletConfig) -> List[str]:
