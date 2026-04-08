@@ -3,17 +3,6 @@
 Public API re-exports grouped by domain.
 """
 
-from tools.deploy.alsa_config import (
-    ALSADevice,
-    AudioPath,
-    MixerConfig,
-    generate_asoundrc,
-    validate_alsa_config,
-)
-from tools.deploy.alsa_deployer import (
-    ALSATestResult,
-    deploy_alsa_config,
-)
 from tools.bluos.api import (
     BluOSEndpoint,
     BluOSHTTPHandler,
@@ -32,8 +21,17 @@ from tools.bluos.facade import (
 from tools.bluos.lsdp import LSDPPacket, LSDPServer, decode_packet, encode_packet
 from tools.bluos.mdns import MDNSAnnouncer, ServiceRecord
 from tools.build.pipeline import BuildConfig, BuildPipeline, BuildStage, BuildStatus
-from tools.firmware.cramfs_builder import CramFSImage, RootFSEntry
-from tools.firmware.cramfs_overlay import PackageConfig, SpaceBudget
+from tools.deploy.alsa_config import (
+    ALSADevice,
+    AudioPath,
+    MixerConfig,
+    generate_asoundrc,
+    validate_alsa_config,
+)
+from tools.deploy.alsa_deployer import (
+    ALSATestResult,
+    deploy_alsa_config,
+)
 from tools.deploy.deployer import DeployResult, DeployTarget, SSHConfig, deploy_all, deploy_config
 from tools.device.connector import (
     ConnectionStatus,
@@ -41,7 +39,10 @@ from tools.device.connector import (
     DeviceConnection,
     discover_devices,
 )
+from tools.device.hardware_tester import BoardRevision, DeviceInfo, HardwareComponent
 from tools.device.simulator import DeviceProfile, SimulatedDevice
+from tools.firmware.cramfs_builder import CramFSImage, RootFSEntry
+from tools.firmware.cramfs_overlay import PackageConfig, SpaceBudget
 from tools.firmware.extractor import FirmwareContents, PartitionLayout, extract_firmware_bin
 from tools.firmware.packager import (
     FirmwareManifest,
@@ -50,11 +51,6 @@ from tools.firmware.packager import (
     verify_firmware,
 )
 from tools.firmware.validator import run_validation_suite
-from tools.storage.flash_manager import TmpfsMount, WriteAuditEntry, WriteTarget
-from tools.storage.flash_simulator import NANDConfig, SimulatedNAND
-from tools.services.ha_integration import HAIntegration, IntegrationConfig
-from tools.device.hardware_tester import BoardRevision, DeviceInfo, HardwareComponent
-from tools.streaming.lms_client import LMSCommand, LMSConfig, LMSResponse
 from tools.report_format import (
     format_box,
     format_header,
@@ -70,6 +66,10 @@ from tools.security.security_auditor import (
     audit_kernel_cves,
     generate_security_report,
 )
+from tools.services.ha_integration import HAIntegration, IntegrationConfig
+from tools.storage.flash_manager import TmpfsMount, WriteAuditEntry, WriteTarget
+from tools.storage.flash_simulator import NANDConfig, SimulatedNAND
+from tools.streaming.lms_client import LMSCommand, LMSConfig, LMSResponse
 
 # ALSADeployResult is now just DeployResult (consolidated in deployer.py).
 # Keep the alias for backwards compatibility.
