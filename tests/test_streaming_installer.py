@@ -188,5 +188,59 @@ class TestFormatPluginStatus(unittest.TestCase):
         self.assertEqual(len(lines), 2)  # header + separator only
 
 
+class TestPluginRegistry(unittest.TestCase):
+    def test_all_services_in_registry(self):
+        for service in StreamingService:
+            self.assertIn(service, PLUGIN_REGISTRY)
+
+    def test_plugin_info_fields(self):
+        for service, info in PLUGIN_REGISTRY.items():
+            self.assertIsNotNone(info.plugin_name)
+            self.assertIsNotNone(info.plugin_id)
+            self.assertIsNotNone(info.install_url)
+            self.assertTrue(info.install_url.startswith("https://"))
+
+    def test_spotify_requires_premium(self):
+        self.assertTrue(PLUGIN_REGISTRY[StreamingService.SPOTIFY].requires_premium)
+
+    def test_youtube_no_premium(self):
+        self.assertFalse(PLUGIN_REGISTRY[StreamingService.YOUTUBE].requires_premium)
+
+
+class TestGenerateInstallCommands(unittest.TestCase):
+    def test_generates_two_commands_per_service(self):
+        from tools.streaming_config import generate_install_commands
+        cmds = generate_install_commands([StreamingService.SPOTIFY])
+        self.assertEqual(len(cmds), 2)
+        self.assertIn("enabled 1", cmds[0])
+        self.assertIn("url", cmds[1])
+
+    def test_empty_service_list(self):
+        from tools.streaming_config import generate_install_commands
+        cmds = generate_install_commands([])
+        self.assertEqual(len(cmds), 0)
+
+
+class TestValidatePluginConfig(unittest.TestCase):
+    def test_valid_config(self):
+        from tools.streaming_config import validate_plugin_config
+        result = validate_plugin_config(
+            StreamingService.SPOTIFY, {"username": "user", "password": "pass"}
+        )
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["missing"], [])
+
+    def test_missing_fields(self):
+        from tools.streaming_config import validate_plugin_config
+        result = validate_plugin_config(StreamingService.SPOTIFY, {})
+        self.assertFalse(result["valid"])
+        self.assertIn("username", result["missing"])
+
+    def test_youtube_no_required_fields(self):
+        from tools.streaming_config import validate_plugin_config
+        result = validate_plugin_config(StreamingService.YOUTUBE, {})
+        self.assertTrue(result["valid"])
+
+
 if __name__ == "__main__":
     unittest.main()

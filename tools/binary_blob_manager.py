@@ -6,12 +6,10 @@ touchscreen driver, DSP firmware) required by the Squeezebox Touch hardware.
 
 from __future__ import annotations
 
-import hashlib
 import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
-
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -200,13 +198,18 @@ def format_blob_inventory(blobs: Optional[List[BinaryBlob]] = None) -> str:
     if not blobs:
         return "No blobs in inventory."
 
-    header = f"{'Name':<35s} {'Type':<22s} {'Path':<40s} {'Size(KB)':<10s} {'License':<12s} {'Required'}"
+    header = (
+        f"{'Name':<35s} {'Type':<22s} {'Path':<40s} "
+        f"{'Size(KB)':<10s} {'License':<12s} {'Required'}"
+    )
     sep = "-" * len(header)
     lines = [header, sep]
     for b in blobs:
         req = "Yes" if b.required else "No"
         lines.append(
-            f"{b.name:<35s} {b.blob_type.value:<22s} {b.file_path:<40s} {b.expected_size_kb:<10d} {b.license_status:<12s} {req}"
+            f"{b.name:<35s} {b.blob_type.value:<22s} "
+            f"{b.file_path:<40s} {b.expected_size_kb:<10d} "
+            f"{b.license_status:<12s} {req}"
         )
     return "\n".join(lines)
 
@@ -234,7 +237,8 @@ scp "root@$DEVICE_HOST:{blob.file_path}" "$OUTPUT_DIR/"
 # Verify
 FILENAME=$(basename "{blob.file_path}")
 if [ -f "$OUTPUT_DIR/$FILENAME" ]; then
-    SIZE_KB=$(( $(stat -c %s "$OUTPUT_DIR/$FILENAME" 2>/dev/null || stat -f %z "$OUTPUT_DIR/$FILENAME") / 1024 ))
+    FSIZE=$(stat -c %s "$OUTPUT_DIR/$FILENAME" 2>/dev/null || stat -f %z "$OUTPUT_DIR/$FILENAME")
+    SIZE_KB=$(( FSIZE / 1024 ))
     SHA256=$(sha256sum "$OUTPUT_DIR/$FILENAME" | awk '{{print $1}}')
     echo "Extracted: $OUTPUT_DIR/$FILENAME"
     echo "  Size: ${{SIZE_KB}} KB (expected ~{blob.expected_size_kb} KB)"

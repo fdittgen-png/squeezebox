@@ -15,17 +15,14 @@ Components:
 from __future__ import annotations
 
 import asyncio
-import socket
-import struct
 import threading
 import time
 import urllib.parse
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from http.server import HTTPServer, BaseHTTPRequestHandler
-from typing import Optional, Callable
+from http.server import HTTPServer
+from typing import Callable, Optional
 from xml.etree.ElementTree import Element, SubElement, tostring
-
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -495,343 +492,28 @@ class LMSClient:
 
 
 # ---------------------------------------------------------------------------
-# LSDP Responder
+# LSDP Responder (moved to tools.bluos_lsdp)
 # ---------------------------------------------------------------------------
-
-# LSDP packet structure (based on github.com/coral/lsdp):
-# - 4 bytes: magic "LSDP"
-# - 1 byte: version (1)
-# - 1 byte: type (0=query, 1=response)
-# - 2 bytes: port (big-endian)
-# - Variable: model name (null-terminated)
-# - Variable: player name (null-terminated)
-
-LSDP_MAGIC = b"LSDP"
-LSDP_VERSION = 1
-LSDP_TYPE_QUERY = 0
-LSDP_TYPE_RESPONSE = 1
-
-
-def build_lsdp_response(
-    player_name: str,
-    model: str = DEFAULT_MODEL,
-    port: int = BLUOS_API_PORT,
-) -> bytes:
-    """Build an LSDP response packet.
-
-    Args:
-        player_name: Name of the player.
-        model: Model name string.
-        port: API port number.
-
-    Returns:
-        Bytes containing the LSDP response packet.
-    """
-    packet = bytearray()
-    packet.extend(LSDP_MAGIC)
-    packet.append(LSDP_VERSION)
-    packet.append(LSDP_TYPE_RESPONSE)
-    packet.extend(struct.pack(">H", port))
-    packet.extend(model.encode("utf-8") + b"\x00")
-    packet.extend(player_name.encode("utf-8") + b"\x00")
-    return bytes(packet)
-
-
-def parse_lsdp_packet(data: bytes) -> Optional[dict]:
-    """Parse an LSDP packet.
-
-    Args:
-        data: Raw packet bytes.
-
-    Returns:
-        Dict with keys: version, type, port, model, name.
-        None if packet is invalid.
-    """
-    if len(data) < 8:
-        return None
-    if data[:4] != LSDP_MAGIC:
-        return None
-
-    version = data[4]
-    pkt_type = data[5]
-    port = struct.unpack(">H", data[6:8])[0]
-
-    # Parse null-terminated strings
-    rest = data[8:]
-    strings = rest.split(b"\x00")
-
-    model = strings[0].decode("utf-8") if len(strings) > 0 else ""
-    name = strings[1].decode("utf-8") if len(strings) > 1 else ""
-
-    return {
-        "version": version,
-        "type": pkt_type,
-        "port": port,
-        "model": model,
-        "name": name,
-    }
-
-
-class LSDPResponder:
-    """UDP responder for the LSDP discovery protocol on port 11430.
-
-    Listens for LSDP query packets and responds with player information,
-    allowing BluOS controllers to discover this device.
-
-    Attributes:
-        player_name: Name to advertise.
-        model: Model name to advertise.
-        api_port: BluOS API port to advertise.
-    """
-
-    def __init__(
-        self,
-        player_name: str = "Squeezebox Touch",
-        model: str = DEFAULT_MODEL,
-        api_port: int = BLUOS_API_PORT,
-        socket_factory: Optional[Callable] = None,
-    ):
-        self.player_name = player_name
-        self.model = model
-        self.api_port = api_port
-        self._socket: Optional[socket.socket] = None
-        self._running = False
-        self._thread: Optional[threading.Thread] = None
-        self._socket_factory = socket_factory or self._default_socket_factory
-
-    @staticmethod
-    def _default_socket_factory() -> socket.socket:
-        """Create a default UDP socket."""
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        return sock
-
-    def start(self, bind_address: str = "0.0.0.0") -> None:
-        """Start the LSDP responder in a background thread.
-
-        Args:
-            bind_address: Address to bind the UDP socket to.
-        """
-        self._socket = self._socket_factory()
-        self._socket.bind((bind_address, LSDP_PORT))
-        self._socket.settimeout(1.0)
-        self._running = True
-        self._thread = threading.Thread(
-            target=self._listen_loop, daemon=True
-        )
-        self._thread.start()
-
-    def stop(self) -> None:
-        """Stop the LSDP responder."""
-        self._running = False
-        if self._socket:
-            self._socket.close()
-            self._socket = None
-        if self._thread:
-            self._thread.join(timeout=3)
-            self._thread = None
-
-    def _listen_loop(self) -> None:
-        """Main listen loop for LSDP queries."""
-        while self._running and self._socket:
-            try:
-                data, addr = self._socket.recvfrom(1024)
-                self._handle_packet(data, addr)
-            except socket.timeout:
-                continue
-            except OSError:
-                if self._running:
-                    raise
-                break
-
-    def _handle_packet(
-        self, data: bytes, addr: tuple[str, int]
-    ) -> None:
-        """Handle an incoming LSDP packet.
-
-        Args:
-            data: Raw packet data.
-            addr: Sender address tuple (host, port).
-        """
-        parsed = parse_lsdp_packet(data)
-        if parsed is None:
-            return
-        if parsed["type"] != LSDP_TYPE_QUERY:
-            return
-
-        response = build_lsdp_response(
-            self.player_name, self.model, self.api_port
-        )
-        if self._socket:
-            self._socket.sendto(response, addr)
-
-
+# Re-export for backward compatibility
 # ---------------------------------------------------------------------------
-# BluOS API HTTP Handler
+# HTTP server and handler (moved to tools.bluos_http)
 # ---------------------------------------------------------------------------
-
-class BluOSAPIHandler(BaseHTTPRequestHandler):
-    """HTTP request handler for BluOS REST API endpoints.
-
-    Responds with XML for BluOS endpoints. The handler accesses shared
-    state and LMS client through the server instance attributes.
-
-    Expected server attributes:
-        server.lms_client: LMSClient instance
-        server.status: BluOSStatus instance
-        server.player_name: str
-        server.mac_address: str
-    """
-
-    # Suppress default logging
-    def log_message(self, format: str, *args) -> None:
-        pass
-
-    def do_GET(self) -> None:
-        """Handle GET requests for BluOS API endpoints."""
-        path = self.path.split("?")[0]
-        params = self._parse_query_params()
-
-        handlers = {
-            "/Status": self._handle_status,
-            "/Volume": self._handle_volume_get,
-            "/Play": self._handle_play,
-            "/Pause": self._handle_pause,
-            "/Stop": self._handle_stop,
-            "/Skip": self._handle_skip,
-            "/Back": self._handle_back,
-            "/Playlist": self._handle_playlist,
-            "/Browse": self._handle_browse,
-            "/SyncStatus": self._handle_sync_status,
-            "/Info": self._handle_info,
-            "/Name": self._handle_name,
-        }
-
-        handler = handlers.get(path)
-        if handler:
-            handler(params)
-        else:
-            self._send_error(404, "Not Found")
-
-    def _parse_query_params(self) -> dict[str, str]:
-        """Parse query parameters from the request path."""
-        params: dict[str, str] = {}
-        if "?" in self.path:
-            query = self.path.split("?", 1)[1]
-            for pair in query.split("&"):
-                if "=" in pair:
-                    key, value = pair.split("=", 1)
-                    params[urllib.parse.unquote(key)] = urllib.parse.unquote(
-                        value
-                    )
-                else:
-                    params[urllib.parse.unquote(pair)] = ""
-        return params
-
-    def _send_xml(self, element: Element, status_code: int = 200) -> None:
-        """Send an XML response.
-
-        Args:
-            element: XML Element to serialize.
-            status_code: HTTP status code.
-        """
-        body = xml_to_bytes(element)
-        self.send_response(status_code)
-        self.send_header("Content-Type", "application/xml; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _send_error(self, code: int, message: str) -> None:
-        """Send an error response."""
-        self.send_response(code)
-        self.send_header("Content-Type", "text/plain")
-        self.end_headers()
-        self.wfile.write(message.encode("utf-8"))
-
-    def _handle_status(self, params: dict[str, str]) -> None:
-        """Handle /Status endpoint.
-
-        Supports long-polling via ?timeout=N&etag=X parameters.
-        """
-        status = self._get_status()
-        self._send_xml(build_status_xml(status))
-
-    def _handle_volume_get(self, params: dict[str, str]) -> None:
-        """Handle /Volume GET endpoint.
-
-        If ?level=N is present, set volume first.
-        """
-        status = self._get_status()
-        if "level" in params:
-            try:
-                level = int(params["level"])
-                status.volume = lms_volume_to_bluos(level)
-            except ValueError:
-                pass
-        self._send_xml(build_volume_xml(status.volume, status.mute))
-
-    def _handle_play(self, params: dict[str, str]) -> None:
-        """Handle /Play endpoint."""
-        self._send_xml(build_action_response_xml("play", "play"))
-
-    def _handle_pause(self, params: dict[str, str]) -> None:
-        """Handle /Pause endpoint."""
-        self._send_xml(build_action_response_xml("pause", "pause"))
-
-    def _handle_stop(self, params: dict[str, str]) -> None:
-        """Handle /Stop endpoint."""
-        self._send_xml(build_action_response_xml("stop", "stop"))
-
-    def _handle_skip(self, params: dict[str, str]) -> None:
-        """Handle /Skip endpoint."""
-        self._send_xml(build_action_response_xml("skip", "play"))
-
-    def _handle_back(self, params: dict[str, str]) -> None:
-        """Handle /Back endpoint."""
-        self._send_xml(build_action_response_xml("back", "play"))
-
-    def _handle_playlist(self, params: dict[str, str]) -> None:
-        """Handle /Playlist endpoint."""
-        status = self._get_status()
-        self._send_xml(
-            build_playlist_xml(
-                [], status.playlist_index, status.playlist_length
-            )
-        )
-
-    def _handle_browse(self, params: dict[str, str]) -> None:
-        """Handle /Browse endpoint."""
-        self._send_xml(build_browse_xml([]))
-
-    def _handle_sync_status(self, params: dict[str, str]) -> None:
-        """Handle /SyncStatus endpoint."""
-        status = self._get_status()
-        self._send_xml(
-            build_sync_status_xml(
-                status.player_name, status.mac_address
-            )
-        )
-
-    def _handle_info(self, params: dict[str, str]) -> None:
-        """Handle /Info endpoint."""
-        status = self._get_status()
-        self._send_xml(
-            build_info_xml(status.player_name, status.mac_address)
-        )
-
-    def _handle_name(self, params: dict[str, str]) -> None:
-        """Handle /Name endpoint."""
-        status = self._get_status()
-        self._send_xml(build_name_xml(status.player_name))
-
-    def _get_status(self) -> BluOSStatus:
-        """Get current status from the server."""
-        server = self.server
-        if hasattr(server, "status") and server.status is not None:
-            return server.status  # type: ignore[return-value]
-        return BluOSStatus()
-
+# Re-export for backward compatibility
+from tools.bluos_http import (  # noqa: E402, F401, F811
+    DEFAULT_ALLOWED_HOSTS,
+    BluOSAPIHandler,
+    BluOSHTTPServer,
+    _is_host_allowed,
+)
+from tools.bluos_lsdp import (  # noqa: E402, F401
+    LSDP_MAGIC,
+    LSDP_TYPE_QUERY,
+    LSDP_TYPE_RESPONSE,
+    LSDP_VERSION,
+    LSDPResponder,
+    build_lsdp_response,
+    parse_lsdp_packet,
+)
 
 # ---------------------------------------------------------------------------
 # BluOS Facade (main orchestrator)
@@ -901,11 +583,17 @@ class BluOSFacade:
 
         # Start HTTP server
         if self._http_server is None:
-            self._http_server = HTTPServer(
+            self._http_server = BluOSHTTPServer(
                 ("0.0.0.0", self.api_port), BluOSAPIHandler
             )
         self._http_server.status = self._status  # type: ignore[attr-defined]
         self._http_server.lms_client = self.lms_client  # type: ignore[attr-defined]
+
+        # Print auth token so users can authenticate
+        auth_token = getattr(self._http_server, "auth_token", None)
+        if auth_token and not getattr(self._http_server, "auth_disabled", False):
+            print(f"BluOS API auth token: {auth_token}")
+
         self._http_thread = threading.Thread(
             target=self._http_server.serve_forever, daemon=True
         )

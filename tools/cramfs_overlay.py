@@ -11,8 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional
-
+from typing import Dict, List
 
 # ---------------------------------------------------------------------------
 # Enums and data classes
@@ -179,14 +178,14 @@ def generate_bitbake_recipe(package: PackageConfig) -> str:
     lines = [
         f'SUMMARY = "{package.name} for Squeezebox Touch"',
         f'DESCRIPTION = "Custom firmware package: {package.name}"',
-        f'LICENSE = "MIT"',
-        f'LIC_FILES_CHKSUM = "file://LICENSE;md5=placeholder"',
-        f"",
+        'LICENSE = "MIT"',
+        'LIC_FILES_CHKSUM = "file://LICENSE;md5=placeholder"',
+        "",
         f"{placement_comment}",
         f'SQUEEZEBOX_PLACEMENT = "{package.placement.value}"',
-        f"",
+        "",
         f'SRC_URI = "file://{package.name}.tar.gz"',
-        f"",
+        "",
     ]
 
     if deps:
@@ -195,19 +194,20 @@ def generate_bitbake_recipe(package: PackageConfig) -> str:
         lines.append("")
 
     lines.extend([
-        f"do_install() {{",
-        f'    install -d ${{D}}${{bindir}}',
+        "do_install() {",
+        '    install -d ${D}${bindir}',
         f'    install -m 0755 ${{WORKDIR}}/{package.name} ${{D}}${{bindir}}/{package.name}',
-        f"",
-        f'    install -d ${{D}}${{sysconfdir}}/init.d',
-        f'    install -m 0755 ${{WORKDIR}}/{package.name}.init ${{D}}${{sysconfdir}}/init.d/{package.name}',
-        f"}}",
-        f"",
+        "",
+        '    install -d ${D}${sysconfdir}/init.d',
+        f'    install -m 0755 ${{WORKDIR}}/{package.name}.init '
+        f'${{D}}${{sysconfdir}}/init.d/{package.name}',
+        "}",
+        "",
         f'INITSCRIPT_NAME = "{package.name}"',
         f'INITSCRIPT_PARAMS = "defaults {package.init_priority}"',
-        f"",
-        f"inherit update-rc.d",
-        f"",
+        "",
+        "inherit update-rc.d",
+        "",
     ])
 
     return "\n".join(lines)
@@ -228,46 +228,47 @@ def generate_init_script(package: PackageConfig) -> str:
     """
     lines = [
         "#!/bin/sh",
-        f"### BEGIN INIT INFO",
+        "### BEGIN INIT INFO",
         f"# Provides:          {package.name}",
-        f"# Required-Start:    {' '.join(package.depends_on) if package.depends_on else '$local_fs'}",
-        f"# Default-Start:     2 3 4 5",
-        f"# Default-Stop:      0 1 6",
+        f"# Required-Start:    "
+        f"{' '.join(package.depends_on) if package.depends_on else '$local_fs'}",
+        "# Default-Start:     2 3 4 5",
+        "# Default-Stop:      0 1 6",
         f"# Short-Description: {package.name} service",
-        f"### END INIT INFO",
-        f"",
+        "### END INIT INFO",
+        "",
         f'NAME="{package.name}"',
         f'BINARY="/usr/bin/{package.name}"',
-        f'PIDFILE="/var/run/$NAME.pid"',
-        f"",
-        f"start() {{",
-        f'    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then',
-        f'        echo "$NAME is already running"',
-        f"        return 0",
-        f"    fi",
-        f'    echo "Starting $NAME..."',
-        f'    start-stop-daemon -S -b -m -p "$PIDFILE" -x "$BINARY"',
-        f'    echo "$NAME started"',
-        f"}}",
-        f"",
-        f"stop() {{",
-        f'    if [ ! -f "$PIDFILE" ]; then',
-        f'        echo "$NAME is not running"',
-        f"        return 0",
-        f"    fi",
-        f'    echo "Stopping $NAME..."',
-        f'    start-stop-daemon -K -p "$PIDFILE"',
-        f'    rm -f "$PIDFILE"',
-        f'    echo "$NAME stopped"',
-        f"}}",
-        f"",
-        f'case "$1" in',
-        f"    start)   start ;;",
-        f"    stop)    stop ;;",
-        f"    restart) stop; start ;;",
-        f"    *)       echo \"Usage: $0 {{start|stop|restart}}\" ; exit 1 ;;",
-        f"esac",
-        f"",
+        'PIDFILE="/var/run/$NAME.pid"',
+        "",
+        "start() {",
+        '    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then',
+        '        echo "$NAME is already running"',
+        "        return 0",
+        "    fi",
+        '    echo "Starting $NAME..."',
+        '    start-stop-daemon -S -b -m -p "$PIDFILE" -x "$BINARY"',
+        '    echo "$NAME started"',
+        "}",
+        "",
+        "stop() {",
+        '    if [ ! -f "$PIDFILE" ]; then',
+        '        echo "$NAME is not running"',
+        "        return 0",
+        "    fi",
+        '    echo "Stopping $NAME..."',
+        '    start-stop-daemon -K -p "$PIDFILE"',
+        '    rm -f "$PIDFILE"',
+        '    echo "$NAME stopped"',
+        "}",
+        "",
+        'case "$1" in',
+        "    start)   start ;;",
+        "    stop)    stop ;;",
+        "    restart) stop; start ;;",
+        "    *)       echo \"Usage: $0 {start|stop|restart}\" ; exit 1 ;;",
+        "esac",
+        "",
     ]
 
     return "\n".join(lines)

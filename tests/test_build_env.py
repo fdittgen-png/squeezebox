@@ -207,16 +207,16 @@ class TestGenerateDockerCompose:
 
 class TestValidateBuildPrerequisites:
 
-    @patch("tools.build_env.subprocess.run")
-    @patch("tools.build_env.shutil.which")
+    @patch("tools.build_pipeline.subprocess.run")
+    @patch("tools.build_pipeline.shutil.which")
     def test_all_present(self, mock_which, mock_run):
         mock_which.return_value = "/usr/bin/docker"
         mock_run.return_value = MagicMock(returncode=0)
         issues = validate_build_prerequisites()
         assert issues == []
 
-    @patch("tools.build_env.subprocess.run")
-    @patch("tools.build_env.shutil.which")
+    @patch("tools.build_pipeline.subprocess.run")
+    @patch("tools.build_pipeline.shutil.which")
     def test_docker_missing(self, mock_which, mock_run):
         def which_side_effect(cmd):
             if cmd == "docker":
@@ -228,16 +228,16 @@ class TestValidateBuildPrerequisites:
         issues = validate_build_prerequisites()
         assert any("Docker" in i for i in issues)
 
-    @patch("tools.build_env.subprocess.run")
-    @patch("tools.build_env.shutil.which")
+    @patch("tools.build_pipeline.subprocess.run")
+    @patch("tools.build_pipeline.shutil.which")
     def test_docker_not_running(self, mock_which, mock_run):
         mock_which.return_value = "/usr/bin/docker"
         mock_run.return_value = MagicMock(returncode=1)
         issues = validate_build_prerequisites()
         assert any("daemon" in i.lower() or "running" in i.lower() for i in issues)
 
-    @patch("tools.build_env.subprocess.run")
-    @patch("tools.build_env.shutil.which")
+    @patch("tools.build_pipeline.subprocess.run")
+    @patch("tools.build_pipeline.shutil.which")
     def test_git_missing(self, mock_which, mock_run):
         def which_side_effect(cmd):
             if cmd == "git":
@@ -250,8 +250,8 @@ class TestValidateBuildPrerequisites:
         issues = validate_build_prerequisites()
         assert any("Git" in i for i in issues)
 
-    @patch("tools.build_env.subprocess.run")
-    @patch("tools.build_env.shutil.which")
+    @patch("tools.build_pipeline.subprocess.run")
+    @patch("tools.build_pipeline.shutil.which")
     def test_compose_missing(self, mock_which, mock_run):
         def which_side_effect(cmd):
             if cmd == "docker-compose":
@@ -269,8 +269,8 @@ class TestValidateBuildPrerequisites:
         issues = validate_build_prerequisites()
         assert any("docker-compose" in i.lower() or "compose" in i.lower() for i in issues)
 
-    @patch("tools.build_env.subprocess.run")
-    @patch("tools.build_env.shutil.which")
+    @patch("tools.build_pipeline.subprocess.run")
+    @patch("tools.build_pipeline.shutil.which")
     def test_docker_timeout(self, mock_which, mock_run):
         import subprocess
         mock_which.return_value = "/usr/bin/docker"

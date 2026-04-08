@@ -27,12 +27,11 @@ import json
 import threading
 import time
 import urllib.parse
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from http.server import HTTPServer, BaseHTTPRequestHandler
-from typing import Optional, Callable, Dict, List, Any, Tuple
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from xml.etree.ElementTree import Element, SubElement, tostring
-
 
 # ---------------------------------------------------------------------------
 # Constants

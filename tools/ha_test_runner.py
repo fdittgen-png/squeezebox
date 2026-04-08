@@ -13,11 +13,10 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -277,7 +276,10 @@ def generate_ha_test_config(
                 "trigger": [
                     {
                         "platform": "state",
-                        "entity_id": f"media_player.squeezebox_{player_mac.replace(':', '_').lower()}",
+                        "entity_id": (
+                            f"media_player.squeezebox_"
+                            f"{player_mac.replace(':', '_').lower()}"
+                        ),
                     }
                 ],
                 "action": [

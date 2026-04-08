@@ -11,7 +11,7 @@
 #
 # Default: unit
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -34,7 +34,7 @@ run_integration() {
     # Wait up to 120 seconds for LMS health check
     TIMEOUT=120
     ELAPSED=0
-    while [ $ELAPSED -lt $TIMEOUT ]; do
+    while [ "$ELAPSED" -lt "$TIMEOUT" ]; do
         if docker compose -f build/docker-compose.test.yml ps | grep -q "healthy"; then
             break
         fi
@@ -43,7 +43,7 @@ run_integration() {
         echo "  Waiting... ($ELAPSED/${TIMEOUT}s)"
     done
 
-    if [ $ELAPSED -ge $TIMEOUT ]; then
+    if [ "$ELAPSED" -ge "$TIMEOUT" ]; then
         echo "ERROR: LMS did not become healthy within ${TIMEOUT}s"
         docker compose -f build/docker-compose.test.yml down
         exit 1

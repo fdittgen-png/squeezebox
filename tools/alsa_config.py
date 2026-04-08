@@ -14,8 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, List, Optional
-
+from typing import Dict, Optional
 
 # ---------------------------------------------------------------------------
 # Enums and data classes
@@ -159,16 +158,16 @@ def generate_asoundrc(
         lines.extend([
             f"# Software mixer: {mixer_config.name}",
             f"pcm.{mixer_config.name} {{",
-            f"    type dmix",
-            f"    ipc_key 1024",
-            f"    slave {{",
+            "    type dmix",
+            "    ipc_key 1024",
+            "    slave {",
             f"        pcm \"{mixer_config.slave_device}\"",
             f"        format {mixer_config.format}",
             f"        rate {mixer_config.rate}",
             f"        channels {mixer_config.channels}",
             f"        periods {mixer_config.periods}",
             f"        period_size {mixer_config.period_size}",
-            f"    }}",
+            "    }",
             "}",
             "",
         ])
@@ -180,12 +179,12 @@ def generate_asoundrc(
         lines.extend([
             "# Default device",
             "pcm.!default {",
-            f"    type plug",
+            "    type plug",
             f"    slave.pcm \"{default_pcm}\"",
             "}",
             "",
             "ctl.!default {",
-            f"    type hw",
+            "    type hw",
             f"    card {default_dev.card}",
             "}",
         ])
@@ -240,7 +239,6 @@ def generate_passthrough_config(device: ALSADevice) -> str:
     Returns:
         ALSA configuration block for bit-perfect playback.
     """
-    hw_str = f"hw:{device.card},{device.device}"
     return (
         f"# Bit-perfect passthrough for {device.name}\n"
         f"pcm.passthrough {{\n"

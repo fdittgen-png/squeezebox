@@ -1,8 +1,21 @@
 # Build artifacts (not build/ dir which contains Dockerfiles)
 tmp/
+build/output/
 *.o
 *.so
 *.a
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Editor/IDE
 .vscode/
@@ -18,6 +31,8 @@ Thumbs.db
 # Environment
 .env
 .env.local
+.venv/
+venv/
 
 # Claude Code
 .claude/*

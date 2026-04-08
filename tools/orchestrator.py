@@ -13,13 +13,11 @@ from typing import Optional
 
 from tools.issue_analyzer import (
     Issue,
-    ParallelPlan,
     Priority,
     analyze_issues,
     build_dependency_graph,
     fetch_issues,
     group_by_category,
-    topological_layers,
 )
 
 

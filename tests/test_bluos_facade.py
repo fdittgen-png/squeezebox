@@ -14,9 +14,11 @@ Tests cover:
 """
 
 import asyncio
+import os
 import socket
 import struct
 import urllib.parse
+from http.server import HTTPServer
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
 from xml.etree.ElementTree import fromstring
@@ -26,7 +28,9 @@ import pytest
 from tools.bluos_facade import (
     BluOSAPIHandler,
     BluOSFacade,
+    BluOSHTTPServer,
     BluOSStatus,
+    DEFAULT_ALLOWED_HOSTS,
     LMSClient,
     LSDPResponder,
     PlayState,
@@ -40,6 +44,7 @@ from tools.bluos_facade import (
     LSDP_TYPE_RESPONSE,
     LSDP_VERSION,
     LMS_CLI_PORT,
+    _is_host_allowed,
     build_action_response_xml,
     build_browse_xml,
     build_info_xml,
@@ -813,8 +818,21 @@ class TestLSDPResponder:
 
 class TestBluOSAPIHandler:
 
-    def _make_handler(self, path="/Status", status=None):
-        """Create a handler with mocked server and request."""
+    def _make_handler(
+        self,
+        path="/Status",
+        status=None,
+        auth_disabled=True,
+        auth_token="test-token",
+        allowed_hosts=None,
+        client_address=("127.0.0.1", 12345),
+        authorization=None,
+    ):
+        """Create a handler with mocked server and request.
+
+        By default ``auth_disabled=True`` so that existing endpoint tests
+        keep passing without needing to supply credentials.
+        """
         handler_class = BluOSAPIHandler
 
         # Mock the request
@@ -824,12 +842,22 @@ class TestBluOSAPIHandler:
         # Mock the server
         mock_server = MagicMock()
         mock_server.status = status or BluOSStatus()
+        mock_server.auth_token = auth_token
+        mock_server.auth_disabled = auth_disabled
+        mock_server.allowed_hosts = allowed_hosts if allowed_hosts is not None else list(DEFAULT_ALLOWED_HOSTS)
 
         # Create handler without calling __init__ fully
         handler = handler_class.__new__(handler_class)
         handler.server = mock_server
         handler.path = path
-        handler.headers = {}
+        handler.client_address = client_address
+
+        # Build headers dict; support Authorization header
+        headers = {}
+        if authorization:
+            headers["Authorization"] = authorization
+        handler.headers = headers
+
         handler.requestline = f"GET {path} HTTP/1.1"
         handler.request_version = "HTTP/1.1"
         handler.command = "GET"
@@ -985,6 +1013,224 @@ class TestBluOSAPIHandler:
         ]
         assert len(header_calls) == 1
         assert "application/xml" in header_calls[0][0][1]
+
+
+# ---------------------------------------------------------------------------
+# BluOS API Handler Authentication
+# ---------------------------------------------------------------------------
+
+class TestBluOSAPIHandlerAuth:
+    """Tests for token-based authentication on the HTTP handler."""
+
+    def _make_handler(
+        self,
+        path="/Status",
+        status=None,
+        auth_disabled=False,
+        auth_token="secret-token-123",
+        allowed_hosts=None,
+        client_address=("203.0.113.50", 9999),
+        authorization=None,
+    ):
+        """Create a handler with auth enabled and a non-local client IP."""
+        handler_class = BluOSAPIHandler
+
+        mock_server = MagicMock()
+        mock_server.status = status or BluOSStatus()
+        mock_server.auth_token = auth_token
+        mock_server.auth_disabled = auth_disabled
+        mock_server.allowed_hosts = allowed_hosts if allowed_hosts is not None else list(DEFAULT_ALLOWED_HOSTS)
+
+        handler = handler_class.__new__(handler_class)
+        handler.server = mock_server
+        handler.path = path
+        handler.client_address = client_address
+
+        headers = {}
+        if authorization:
+            headers["Authorization"] = authorization
+        handler.headers = headers
+
+        handler.requestline = f"GET {path} HTTP/1.1"
+        handler.request_version = "HTTP/1.1"
+        handler.command = "GET"
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.wfile = BytesIO()
+        handler.log_message = MagicMock()
+        return handler
+
+    def test_unauthenticated_request_returns_401(self):
+        handler = self._make_handler()
+        handler.do_GET()
+        handler.send_response.assert_called_with(401)
+        assert handler.wfile.getvalue() == b"Unauthorized"
+
+    def test_bearer_token_header_succeeds(self):
+        handler = self._make_handler(
+            authorization="Bearer secret-token-123",
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_wrong_bearer_token_returns_401(self):
+        handler = self._make_handler(
+            authorization="Bearer wrong-token",
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_with(401)
+
+    def test_query_param_token_succeeds(self):
+        handler = self._make_handler(
+            path="/Status?token=secret-token-123",
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_wrong_query_param_token_returns_401(self):
+        handler = self._make_handler(
+            path="/Status?token=bad-token",
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_with(401)
+
+    def test_auth_disabled_bypasses_check(self):
+        handler = self._make_handler(auth_disabled=True)
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_auth_disabled_env_var(self):
+        with patch.dict(os.environ, {"BLUOS_AUTH_DISABLED": "1"}):
+            # Need to check via the handler; simulate by setting flag
+            handler = self._make_handler(auth_disabled=True)
+            handler.do_GET()
+            handler.send_response.assert_called_with(200)
+
+    def test_localhost_allowed_without_token(self):
+        handler = self._make_handler(
+            client_address=("127.0.0.1", 12345),
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_ipv6_localhost_allowed(self):
+        handler = self._make_handler(
+            client_address=("::1", 12345),
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_local_subnet_allowed(self):
+        handler = self._make_handler(
+            client_address=("192.168.1.42", 12345),
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_external_ip_rejected(self):
+        handler = self._make_handler(
+            client_address=("203.0.113.50", 9999),
+            allowed_hosts=["127.0.0.1"],
+        )
+        handler.do_GET()
+        handler.send_response.assert_called_with(401)
+
+    def test_post_unauthenticated_returns_401(self):
+        handler = self._make_handler(path="/Play")
+        handler.do_POST()
+        handler.send_response.assert_called_with(401)
+
+    def test_post_authenticated_succeeds(self):
+        handler = self._make_handler(
+            path="/Play",
+            authorization="Bearer secret-token-123",
+        )
+        handler.do_POST()
+        handler.send_response.assert_called_with(200)
+
+    def test_www_authenticate_header_on_401(self):
+        handler = self._make_handler()
+        handler.do_GET()
+        header_calls = [
+            call for call in handler.send_header.call_args_list
+            if call[0][0] == "WWW-Authenticate"
+        ]
+        assert len(header_calls) == 1
+        assert header_calls[0][0][1] == "Bearer"
+
+
+class TestIsHostAllowed:
+
+    def test_exact_ipv4_match(self):
+        assert _is_host_allowed("127.0.0.1", ["127.0.0.1"]) is True
+
+    def test_exact_ipv4_no_match(self):
+        assert _is_host_allowed("10.0.0.1", ["127.0.0.1"]) is False
+
+    def test_cidr_match(self):
+        assert _is_host_allowed("192.168.1.50", ["192.168.0.0/16"]) is True
+
+    def test_cidr_no_match(self):
+        assert _is_host_allowed("203.0.113.1", ["192.168.0.0/16"]) is False
+
+    def test_ipv6_localhost(self):
+        assert _is_host_allowed("::1", ["::1"]) is True
+
+    def test_empty_list(self):
+        assert _is_host_allowed("127.0.0.1", []) is False
+
+    def test_invalid_client_ip(self):
+        assert _is_host_allowed("not-an-ip", ["127.0.0.1"]) is False
+
+    def test_invalid_entry_skipped(self):
+        assert _is_host_allowed("127.0.0.1", ["bad-entry", "127.0.0.1"]) is True
+
+
+class TestBluOSHTTPServer:
+
+    def test_generates_token(self):
+        with patch.object(HTTPServer, "__init__", return_value=None):
+            server = BluOSHTTPServer(("0.0.0.0", 11000), BluOSAPIHandler)
+            assert server.auth_token
+            assert len(server.auth_token) > 10
+
+    def test_custom_token(self):
+        with patch.object(HTTPServer, "__init__", return_value=None):
+            server = BluOSHTTPServer(
+                ("0.0.0.0", 11000), BluOSAPIHandler, auth_token="my-token"
+            )
+            assert server.auth_token == "my-token"
+
+    def test_auth_disabled_flag(self):
+        with patch.object(HTTPServer, "__init__", return_value=None):
+            server = BluOSHTTPServer(
+                ("0.0.0.0", 11000), BluOSAPIHandler, auth_disabled=True
+            )
+            assert server.auth_disabled is True
+
+    def test_auth_disabled_env_var(self):
+        with patch.object(HTTPServer, "__init__", return_value=None):
+            with patch.dict(os.environ, {"BLUOS_AUTH_DISABLED": "1"}):
+                server = BluOSHTTPServer(
+                    ("0.0.0.0", 11000), BluOSAPIHandler
+                )
+                assert server.auth_disabled is True
+
+    def test_custom_allowed_hosts(self):
+        with patch.object(HTTPServer, "__init__", return_value=None):
+            server = BluOSHTTPServer(
+                ("0.0.0.0", 11000),
+                BluOSAPIHandler,
+                allowed_hosts=["10.0.0.0/8"],
+            )
+            assert server.allowed_hosts == ["10.0.0.0/8"]
+
+    def test_default_allowed_hosts(self):
+        with patch.object(HTTPServer, "__init__", return_value=None):
+            server = BluOSHTTPServer(("0.0.0.0", 11000), BluOSAPIHandler)
+            assert "127.0.0.1" in server.allowed_hosts
+            assert "::1" in server.allowed_hosts
 
 
 # ---------------------------------------------------------------------------

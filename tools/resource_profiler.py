@@ -247,7 +247,7 @@ def format_profile(snapshots: list[SystemSnapshot]) -> str:
 
     if not snapshots:
         lines.append("\nNo snapshots collected.")
-        lines.append(f"\nSnapshots: 0")
+        lines.append("\nSnapshots: 0")
         return "\n".join(lines)
 
     lines.append(f"\nSnapshots: {len(snapshots)}")
@@ -264,7 +264,7 @@ def format_profile(snapshots: list[SystemSnapshot]) -> str:
     # Per-process summary from latest snapshot
     latest = snapshots[-1]
     if latest.processes:
-        lines.append(f"\n--- Process Details (latest snapshot) ---")
+        lines.append("\n--- Process Details (latest snapshot) ---")
         sorted_procs = sorted(
             latest.processes, key=lambda p: p.rss_mb, reverse=True
         )

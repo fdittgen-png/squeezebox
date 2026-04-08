@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional
 
 
 class ServiceState(Enum):
@@ -175,7 +174,7 @@ def generate_init_script(config: ServiceConfig) -> str:
         "",
         f'NAME="{config.name}"',
         f'BINARY="{config.binary_path}"',
-        f'PIDFILE="/var/run/$NAME.pid"',
+        'PIDFILE="/var/run/$NAME.pid"',
         "",
         "start() {",
         '    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then',
@@ -268,7 +267,7 @@ def generate_watchdog_script(services: list[ServiceConfig]) -> str:
             f'if ! check_service "{svc.name}" "{svc.init_script}"; then',
             f'    echo "$(date): {svc.name} is down, restarting" >> "$LOG"',
             f'    {svc.init_script} restart',
-            f"fi",
+            "fi",
             "",
         ])
 

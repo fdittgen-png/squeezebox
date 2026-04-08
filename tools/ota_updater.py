@@ -17,11 +17,9 @@ import json
 import re
 import subprocess
 import textwrap
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
-
+from typing import Any, Dict, List, Optional
 
 # ---------------------------------------------------------------------------
 # Enums and data classes
@@ -398,7 +396,7 @@ def format_update_notification(result: UpdateCheckResult) -> str:
         return f"No update available. Current version: {result.current_version}"
 
     lines = [
-        f"Firmware update available!",
+        "Firmware update available!",
         f"Current version: {result.current_version}",
         f"New version: {result.latest_version}",
     ]

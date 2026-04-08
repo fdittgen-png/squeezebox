@@ -22,10 +22,8 @@ import socket
 import threading
 import time
 import urllib.parse
-from dataclasses import dataclass, field
 from enum import Enum
-from typing import Optional, Callable, Dict, List, Any, Tuple
-
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Constants

@@ -11,16 +11,15 @@ References:
 
 from __future__ import annotations
 
-import sys
 import os
+import sys
 from dataclasses import dataclass
 from enum import Enum
 from typing import Dict, List, Optional
 
 # Allow importing sibling modules when running from project root
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lms_client import LMSConfig, LMSCommand, LMSResponse, send_command
-
+from lms_client import LMSCommand, LMSConfig, send_command
 
 # ---------------------------------------------------------------------------
 # Streaming service enum

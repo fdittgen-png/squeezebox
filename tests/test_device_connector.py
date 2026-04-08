@@ -32,9 +32,24 @@ class TestDeviceConfig:
         assert cfg.host == "192.168.1.100"
         assert cfg.port == 22
         assert cfg.user == "root"
-        assert cfg.password == "1234"
+        # Default password is None (no hardcoded credential)
+        assert cfg.password is None
         assert cfg.key_path is None
         assert cfg.timeout == 10
+
+    def test_password_from_env(self):
+        """Password falls back to SQUEEZEBOX_SSH_PASSWORD env var."""
+        import os
+        with patch.dict(os.environ, {"SQUEEZEBOX_SSH_PASSWORD": "envpass"}):
+            cfg = DeviceConfig(host="192.168.1.100")
+            assert cfg.password == "envpass"
+
+    def test_password_explicit_overrides_env(self):
+        """An explicitly provided password is not overwritten by the env var."""
+        import os
+        with patch.dict(os.environ, {"SQUEEZEBOX_SSH_PASSWORD": "envpass"}):
+            cfg = DeviceConfig(host="192.168.1.100", password="explicit")
+            assert cfg.password == "explicit"
 
     def test_custom_values(self):
         cfg = DeviceConfig(

@@ -4,14 +4,38 @@ version = "0.1.0"
 description = "Build tools for Squeezebox Touch custom firmware"
 requires-python = ">=3.9"
 dependencies = []
+authors = [{name = "fdittgen-png"}]
+license = {text = "MIT"}
+readme = "README.md"
+keywords = ["squeezebox", "firmware", "audio", "streaming"]
+
+[project.urls]
+Homepage = "https://github.com/fdittgen-png/squeezebox"
+Issues = "https://github.com/fdittgen-png/squeezebox/issues"
 
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
+    "ruff>=0.4.0",
 ]
+
+[project.scripts]
+squeezebox-tools = "tools.__main__:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 markers = ["integration: Integration tests requiring external services"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.mypy]
+python_version = "3.9"
+warn_return_any = true
+warn_unused_configs = true

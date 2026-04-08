@@ -10,15 +10,20 @@ detection via SSH, and HTML report generation with severity heatmaps.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import time
-import urllib.request
 import urllib.error
-from dataclasses import dataclass, field
+import urllib.parse
+import urllib.request
+from collections import deque
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -69,7 +74,10 @@ KNOWN_CVES: List[CVEEntry] = [
         cve_id="CVE-2016-5195",
         severity=CVESeverity.CRITICAL,
         component="kernel",
-        description="Dirty COW: race condition in mm/cow allows local privilege escalation via copy-on-write breakage.",
+        description=(
+            "Dirty COW: race condition in mm/cow allows local"
+            " privilege escalation via copy-on-write breakage."
+        ),
         affects_arm=True,
         mitigated=False,
         mitigation_notes="Requires kernel patch; cannot be mitigated by userspace alone.",
@@ -81,7 +89,10 @@ KNOWN_CVES: List[CVEEntry] = [
         description="Meltdown: rogue data cache load allows unprivileged reads of kernel memory.",
         affects_arm=False,
         mitigated=True,
-        mitigation_notes="ARM1136 (ARMv6) is not affected; Meltdown targets out-of-order execution on x86 and Cortex-A75+.",
+        mitigation_notes=(
+            "ARM1136 (ARMv6) is not affected; Meltdown targets"
+            " out-of-order execution on x86 and Cortex-A75+."
+        ),
     ),
     CVEEntry(
         cve_id="CVE-2017-5753",
@@ -96,7 +107,10 @@ KNOWN_CVES: List[CVEEntry] = [
         cve_id="CVE-2017-1000364",
         severity=CVESeverity.HIGH,
         component="kernel",
-        description="Stack Clash: insufficient stack guard page allows stack-heap collision and privilege escalation.",
+        description=(
+            "Stack Clash: insufficient stack guard page allows"
+            " stack-heap collision and privilege escalation."
+        ),
         affects_arm=True,
         mitigated=False,
         mitigation_notes="Backport stack guard gap increase; set vm.heap-stack-gap.",
@@ -159,7 +173,10 @@ KNOWN_CVES: List[CVEEntry] = [
         cve_id="CVE-2009-1897",
         severity=CVESeverity.HIGH,
         component="kernel",
-        description="Linux kernel NULL pointer dereference in tun/tap driver allows local privilege escalation.",
+        description=(
+            "Linux kernel NULL pointer dereference in tun/tap"
+            " driver allows local privilege escalation."
+        ),
         affects_arm=True,
         mitigated=False,
         mitigation_notes="Backport kernel patch or disable tun/tap if not needed.",
@@ -214,7 +231,10 @@ SYSTEM_COMPONENTS: List[SystemComponent] = [
         current_version="2.7",
         latest_version="2.39",
         update_available=True,
-        update_notes="2.7 is EOL; multiple privilege escalation CVEs; upgrade strongly recommended.",
+        update_notes=(
+            "2.7 is EOL; multiple privilege escalation CVEs;"
+            " upgrade strongly recommended."
+        ),
     ),
 ]
 
@@ -303,7 +323,10 @@ def generate_security_report(
     lines.append("-" * 40)
     for comp in components:
         status = "UP TO DATE" if not comp.update_available else "UPDATE AVAILABLE"
-        lines.append(f"  {comp.name:12s} {comp.current_version:10s} -> {comp.latest_version:10s} [{status}]")
+        lines.append(
+            f"  {comp.name:12s} {comp.current_version:10s}"
+            f" -> {comp.latest_version:10s} [{status}]"
+        )
     lines.append("")
 
     # Unmitigated CVEs
@@ -350,14 +373,19 @@ def format_cve_table(cves: List[CVEEntry]) -> str:
     if not cves:
         return "No CVEs to display."
 
-    header = f"{'CVE ID':<18s} {'Severity':<14s} {'Component':<12s} {'ARM?':<5s} {'Mitigated?':<10s} Description"
+    header = (
+        f"{'CVE ID':<18s} {'Severity':<14s} {'Component':<12s}"
+        f" {'ARM?':<5s} {'Mitigated?':<10s} Description"
+    )
     sep = "-" * len(header)
     lines = [header, sep]
     for cve in cves:
         arm = "Yes" if cve.affects_arm else "No"
         mit = "Yes" if cve.mitigated else "No"
         lines.append(
-            f"{cve.cve_id:<18s} {cve.severity.value:<14s} {cve.component:<12s} {arm:<5s} {mit:<10s} {cve.description[:60]}"
+            f"{cve.cve_id:<18s} {cve.severity.value:<14s}"
+            f" {cve.component:<12s} {arm:<5s} {mit:<10s}"
+            f" {cve.description[:60]}"
         )
     return "\n".join(lines)
 
@@ -367,6 +395,54 @@ def format_cve_table(cves: List[CVEEntry]) -> str:
 # ---------------------------------------------------------------------------
 
 NVD_API_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+
+# Rate limits: public = 5 req / 30s, with API key = 50 req / 30s
+NVD_RATE_WINDOW = 30.0  # seconds
+NVD_RATE_LIMIT_PUBLIC = 5
+NVD_RATE_LIMIT_KEYED = 50
+NVD_REQUEST_TIMEOUT = 30
+NVD_MAX_RETRIES = 3
+
+
+class _NvdRateLimiter:
+    """Simple sliding-window rate limiter for NVD API requests.
+
+    Tracks timestamps of recent requests and sleeps if the next request
+    would exceed the allowed rate within the sliding window.
+    """
+
+    def __init__(self, max_requests: int = NVD_RATE_LIMIT_PUBLIC,
+                 window: float = NVD_RATE_WINDOW):
+        self.max_requests = max_requests
+        self.window = window
+        self._timestamps: deque = deque()
+
+    def wait(self) -> None:
+        """Block until a request is allowed under the rate limit."""
+        now = time.monotonic()
+        # Discard timestamps outside the window
+        while self._timestamps and (now - self._timestamps[0]) >= self.window:
+            self._timestamps.popleft()
+        if len(self._timestamps) >= self.max_requests:
+            # Must wait until the oldest request falls outside the window
+            sleep_time = self.window - (now - self._timestamps[0])
+            if sleep_time > 0:
+                logger.debug("NVD rate limiter: sleeping %.2f seconds", sleep_time)
+                time.sleep(sleep_time)
+            # Discard again after sleeping
+            now = time.monotonic()
+            while self._timestamps and (now - self._timestamps[0]) >= self.window:
+                self._timestamps.popleft()
+        self._timestamps.append(time.monotonic())
+
+    def reset(self) -> None:
+        """Clear all tracked timestamps."""
+        self._timestamps.clear()
+
+
+# Module-level rate limiter instances (one per rate tier)
+_public_rate_limiter = _NvdRateLimiter(NVD_RATE_LIMIT_PUBLIC, NVD_RATE_WINDOW)
+_keyed_rate_limiter = _NvdRateLimiter(NVD_RATE_LIMIT_KEYED, NVD_RATE_WINDOW)
 
 
 def _map_nvd_severity(cvss_score: float) -> CVESeverity:
@@ -438,18 +514,27 @@ def query_nvd_api(
     """Query NVD 2.0 REST API for CVEs matching a CPE or keyword.
 
     Queries https://services.nvd.nist.gov/rest/json/cves/2.0 using
-    urllib.request. Filters by keyword "linux kernel 2.6" or specific CPE.
-    Handles rate limiting (sleep 6s between requests without API key).
+    urllib.request.  Uses a sliding-window rate limiter to stay within
+    NVD limits (5 req/30s public, 50 req/30s with API key).
+
+    Supports the ``NVD_API_KEY`` environment variable: when set and no
+    explicit *api_key* is provided, the env var value is used.
+
+    Implements exponential back-off with up to 3 retries on HTTP 403
+    (rate-limited) responses.  HTTP 404 is skipped gracefully, and
+    connection / timeout errors are logged and return an empty list.
 
     Args:
         cpe_string: CPE 2.3 string or keyword to search for.
-            Example: "cpe:2.3:o:linux:linux_kernel:2.6.26:*:*:*:*:*:*:*"
-            Or keyword like "linux kernel 2.6"
         api_key: Optional NVD API key for higher rate limits.
 
     Returns:
         List of CVEEntry objects parsed from the NVD response.
     """
+    # Resolve API key: explicit arg > environment variable > None
+    if api_key is None:
+        api_key = os.environ.get("NVD_API_KEY")
+
     params: Dict[str, str] = {}
 
     if cpe_string.startswith("cpe:"):
@@ -469,15 +554,45 @@ def query_nvd_api(
 
     req = urllib.request.Request(url, headers=headers)
 
-    # Rate limiting: 6s delay without API key
-    if not api_key:
-        time.sleep(6)
+    # Pick the appropriate rate limiter
+    limiter = _keyed_rate_limiter if api_key else _public_rate_limiter
+    limiter.wait()
 
-    try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            data = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError) as exc:
-        # Return empty list on API errors
+    # Retry loop with exponential back-off for 403 responses
+    last_exc: Optional[Exception] = None
+    for attempt in range(NVD_MAX_RETRIES):
+        try:
+            with urllib.request.urlopen(req, timeout=NVD_REQUEST_TIMEOUT) as response:
+                data = json.loads(response.read().decode("utf-8"))
+            break  # success
+        except urllib.error.HTTPError as exc:
+            if exc.code == 403:
+                last_exc = exc
+                backoff = 2 ** attempt  # 1, 2, 4 seconds
+                logger.warning(
+                    "NVD API returned 403 (rate limited), retrying in %ds (attempt %d/%d)",
+                    backoff, attempt + 1, NVD_MAX_RETRIES,
+                )
+                time.sleep(backoff)
+                # Re-wait through the rate limiter before retrying
+                limiter.wait()
+                continue
+            elif exc.code == 404:
+                logger.info("NVD API returned 404 for query %r — skipping.", cpe_string)
+                return []
+            else:
+                logger.warning("NVD API HTTP error %d: %s", exc.code, exc)
+                return []
+        except urllib.error.URLError as exc:
+            logger.warning("NVD API connection error: %s", exc)
+            return []
+        except json.JSONDecodeError as exc:
+            logger.warning("NVD API returned invalid JSON: %s", exc)
+            return []
+    else:
+        # All retries exhausted
+        logger.error("NVD API: all %d retries exhausted. Last error: %s",
+                      NVD_MAX_RETRIES, last_exc)
         return []
 
     results: List[CVEEntry] = []
@@ -707,7 +822,8 @@ h2 {{ color: #555; border-bottom: 2px solid #333; padding-bottom: 5px; }}
 
 <h2>CVE Details ({len(cves)} total)</h2>
 <table>
-<tr><th>CVE ID</th><th>Severity</th><th>Component</th><th>ARM</th><th>Mitigated</th><th>Description</th></tr>
+<tr><th>CVE ID</th><th>Severity</th><th>Component</th>
+<th>ARM</th><th>Mitigated</th><th>Description</th></tr>
 {"".join(cve_rows)}
 </table>
 

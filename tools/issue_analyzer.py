@@ -48,7 +48,7 @@ class Issue:
     def categories(self) -> list[str]:
         skip = {"high-priority", "medium-priority", "low-priority",
                 "enhancement", "bug", "blocked"}
-        return [l for l in self.labels if l not in skip]
+        return [label for label in self.labels if label not in skip]
 
 
 def parse_dependencies(body: str) -> tuple[set[int], Optional[int]]:
@@ -115,7 +115,7 @@ def fetch_issues(repo: str) -> list[Issue]:
     raw_issues = json.loads(result.stdout)
     issues = []
     for raw in raw_issues:
-        label_names = [l["name"] for l in raw.get("labels", [])]
+        label_names = [lbl["name"] for lbl in raw.get("labels", [])]
         body = raw.get("body", "") or ""
         deps, parent = parse_dependencies(body)
         issues.append(Issue(
@@ -257,7 +257,7 @@ def format_plan(plan: ParallelPlan) -> str:
                 f"{issue.title}{deps_str}"
             )
 
-    lines.append(f"\n--- By Category ---")
+    lines.append("\n--- By Category ---")
     for cat, issues in sorted(plan.categories.items()):
         lines.append(f"\n  [{cat}]")
         for issue in sorted(issues, key=lambda i: i.number):
@@ -267,7 +267,7 @@ def format_plan(plan: ParallelPlan) -> str:
         lines.append(f"\n⚠ Dependency cycles detected in: "
                       f"{', '.join(f'#{n}' for n in plan.cycle_issues)}")
 
-    lines.append(f"\nTotal: {sum(len(l) for l in plan.layers)} issues, "
+    lines.append(f"\nTotal: {sum(len(layer) for layer in plan.layers)} issues, "
                  f"{len(plan.layers)} layers, "
                  f"{len(plan.categories)} categories")
     return "\n".join(lines)

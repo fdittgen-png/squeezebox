@@ -546,3 +546,170 @@ class TestBluOSHTTPServer:
         server = BluOSHTTPServer()
         server.notify_status_change()
         assert server.current_etag is not None
+
+
+# ---------------------------------------------------------------------------
+# Edge cases for parse_request_params (uncovered lines 146-162)
+# ---------------------------------------------------------------------------
+
+class TestParseRequestParamsEdgeCases:
+
+    def test_invalid_mute_ignored(self):
+        _, params = parse_request_params("/Volume", "mute=abc")
+        assert params.mute is None
+
+    def test_invalid_state_ignored(self):
+        _, params = parse_request_params("/Shuffle", "state=xyz")
+        assert params.state is None
+
+    def test_invalid_start_ignored(self):
+        _, params = parse_request_params("/Playlist", "start=nope")
+        assert params.start is None
+
+    def test_invalid_end_ignored(self):
+        _, params = parse_request_params("/Playlist", "end=bad")
+        assert params.end is None
+
+    def test_key_param_extracted(self):
+        _, params = parse_request_params("/Browse", "key=artists&service=Tidal")
+        assert params.key == "artists"
+        assert params.service == "Tidal"
+
+    def test_all_endpoints_resolve(self):
+        for ep in BluOSEndpoint:
+            resolved, _ = parse_request_params(ep.value)
+            assert resolved == ep
+
+
+# ---------------------------------------------------------------------------
+# _generate_etag (uncovered line 437)
+# ---------------------------------------------------------------------------
+
+class TestGenerateEtag:
+
+    def test_returns_hex_string(self):
+        from tools.bluos_api import _generate_etag
+        result = _generate_etag({"state": "play"})
+        assert isinstance(result, str)
+        assert len(result) == 16
+        int(result, 16)  # should not raise
+
+    def test_deterministic(self):
+        from tools.bluos_api import _generate_etag
+        a = _generate_etag({"state": "play", "volume": 50})
+        b = _generate_etag({"state": "play", "volume": 50})
+        assert a == b
+
+    def test_different_input_different_etag(self):
+        from tools.bluos_api import _generate_etag
+        a = _generate_etag({"state": "play"})
+        b = _generate_etag({"state": "stop"})
+        assert a != b
+
+
+# ---------------------------------------------------------------------------
+# BluOSHTTPServer extended lifecycle (uncovered lines 489-619)
+# ---------------------------------------------------------------------------
+
+class TestBluOSHTTPServerExtended:
+
+    def test_stop_without_start_is_safe(self):
+        server = BluOSHTTPServer()
+        server.stop()  # should not raise
+        assert not server.is_running
+
+    def test_get_status_callback(self):
+        status = {"state": "play", "volume": "80"}
+        server = BluOSHTTPServer(get_status=lambda: status)
+        assert server._get_status() == status
+
+    def test_on_command_callback_stored(self):
+        cb = MagicMock()
+        server = BluOSHTTPServer(on_command=cb)
+        assert server._on_command is cb
+
+    def test_notify_status_change_with_status_dict(self):
+        mock_http = MagicMock()
+        server = BluOSHTTPServer(
+            server_factory=lambda addr, handler: mock_http,
+        )
+        server.start()
+        server.notify_status_change(status={"state": "play"})
+        # etag should be generated from status dict (16-char hex)
+        assert len(server.current_etag) == 16
+        server.stop()
+
+    def test_notify_status_change_with_explicit_etag(self):
+        mock_http = MagicMock()
+        server = BluOSHTTPServer(
+            server_factory=lambda addr, handler: mock_http,
+        )
+        server.start()
+        server.notify_status_change(new_etag="custom_etag_123")
+        assert server.current_etag == "custom_etag_123"
+        server.stop()
+
+    def test_notify_without_server_running(self):
+        server = BluOSHTTPServer()
+        server.notify_status_change(new_etag="test_etag")
+        assert server.current_etag == "test_etag"
+
+    def test_custom_host_port(self):
+        server = BluOSHTTPServer(host="127.0.0.1", port=12345)
+        assert server.host == "127.0.0.1"
+        assert server.port == 12345
+
+    def test_status_condition_exists(self):
+        server = BluOSHTTPServer()
+        assert server._status_condition is not None
+
+    def test_etag_setter_notifies_condition(self):
+        """Setting current_etag should wake long-poll waiters."""
+        server = BluOSHTTPServer()
+        old_etag = server.current_etag
+        server.current_etag = "new_value"
+        assert server.current_etag == "new_value"
+        assert server.current_etag != old_etag
+
+
+# ---------------------------------------------------------------------------
+# BluOSHTTPHandler (uncovered lines 442-474)
+# ---------------------------------------------------------------------------
+
+class TestBluOSHTTPHandler:
+
+    def _make_handler_with_server(self, path="/Status", query=""):
+        """Create a handler with a mock server and request."""
+        handler_class = BluOSHTTPHandler
+        mock_server = MagicMock()
+        mock_server.get_status = lambda: {"state": "play", "volume": "50"}
+        mock_server.player_name = "TestPlayer"
+        mock_server.mac_address = "AA:BB:CC:DD:EE:FF"
+        mock_server.on_command = None
+        mock_server.current_etag = "test_etag"
+        mock_server.status_condition = None
+
+        # Create handler without calling __init__ (which needs a real socket)
+        handler = object.__new__(handler_class)
+        handler.server = mock_server
+        handler.path = f"{path}?{query}" if query else path
+        handler.wfile = MagicMock()
+        handler.requestline = f"GET {handler.path} HTTP/1.1"
+        handler.request_version = "HTTP/1.1"
+        handler.client_address = ("127.0.0.1", 12345)
+        handler.headers = {}
+        handler.responses = {200: ("OK",), 404: ("Not Found",)}
+        return handler
+
+    def test_log_message_suppressed(self):
+        handler = self._make_handler_with_server()
+        # Should not raise or produce output
+        handler.log_message("test %s", "arg")
+
+    def test_handle_unknown_endpoint_returns_404(self):
+        handler = self._make_handler_with_server(path="/NonExistent")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        handler.send_response.assert_called_with(404)

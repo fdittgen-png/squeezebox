@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch, mock_open
 
@@ -20,6 +21,10 @@ from tools.security_auditor import (
     KNOWN_CVES,
     SYSTEM_COMPONENTS,
     NVD_API_URL,
+    NVD_MAX_RETRIES,
+    _NvdRateLimiter,
+    _public_rate_limiter,
+    _keyed_rate_limiter,
     query_nvd_api,
     scan_device_versions,
     compare_versions_against_cves,
@@ -130,9 +135,15 @@ class TestParseNvdCve(unittest.TestCase):
 
 
 class TestQueryNvdApi(unittest.TestCase):
-    @patch("tools.security_auditor.time.sleep")
+    def setUp(self):
+        # Reset module-level rate limiters before each test so state
+        # does not leak between tests.
+        _public_rate_limiter.reset()
+        _keyed_rate_limiter.reset()
+
+    @patch("tools.security_auditor._public_rate_limiter")
     @patch("tools.security_auditor.urllib.request.urlopen")
-    def test_query_with_cpe(self, mock_urlopen, mock_sleep):
+    def test_query_with_cpe(self, mock_urlopen, mock_limiter):
         mock_resp = MagicMock()
         mock_resp.read.return_value = _make_nvd_response()
         mock_resp.__enter__ = MagicMock(return_value=mock_resp)
@@ -142,11 +153,11 @@ class TestQueryNvdApi(unittest.TestCase):
         results = query_nvd_api("cpe:2.3:o:linux:linux_kernel:2.6.26:*:*:*:*:*:*:*")
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].cve_id, "CVE-2023-0001")
-        mock_sleep.assert_called_once_with(6)
+        mock_limiter.wait.assert_called()
 
-    @patch("tools.security_auditor.time.sleep")
+    @patch("tools.security_auditor._public_rate_limiter")
     @patch("tools.security_auditor.urllib.request.urlopen")
-    def test_query_with_keyword(self, mock_urlopen, mock_sleep):
+    def test_query_with_keyword(self, mock_urlopen, mock_limiter):
         mock_resp = MagicMock()
         mock_resp.read.return_value = _make_nvd_response()
         mock_resp.__enter__ = MagicMock(return_value=mock_resp)
@@ -156,9 +167,9 @@ class TestQueryNvdApi(unittest.TestCase):
         results = query_nvd_api("linux kernel 2.6")
         self.assertEqual(len(results), 1)
 
-    @patch("tools.security_auditor.time.sleep")
+    @patch("tools.security_auditor._keyed_rate_limiter")
     @patch("tools.security_auditor.urllib.request.urlopen")
-    def test_query_with_api_key_no_sleep(self, mock_urlopen, mock_sleep):
+    def test_query_with_api_key_uses_keyed_limiter(self, mock_urlopen, mock_keyed):
         mock_resp = MagicMock()
         mock_resp.read.return_value = _make_nvd_response()
         mock_resp.__enter__ = MagicMock(return_value=mock_resp)
@@ -166,19 +177,18 @@ class TestQueryNvdApi(unittest.TestCase):
         mock_urlopen.return_value = mock_resp
 
         results = query_nvd_api("linux kernel 2.6", api_key="test-key")
-        mock_sleep.assert_not_called()
+        mock_keyed.wait.assert_called()
 
-    @patch("tools.security_auditor.time.sleep")
+    @patch("tools.security_auditor._public_rate_limiter")
     @patch("tools.security_auditor.urllib.request.urlopen")
-    def test_query_api_error_returns_empty(self, mock_urlopen, mock_sleep):
-        import urllib.error
-        mock_urlopen.side_effect = urllib.error.URLError("timeout")
+    def test_query_api_connection_error_returns_empty(self, mock_urlopen, mock_limiter):
+        mock_urlopen.side_effect = urllib.error.URLError("connection refused")
         results = query_nvd_api("linux kernel 2.6")
         self.assertEqual(results, [])
 
-    @patch("tools.security_auditor.time.sleep")
+    @patch("tools.security_auditor._public_rate_limiter")
     @patch("tools.security_auditor.urllib.request.urlopen")
-    def test_query_multiple_results(self, mock_urlopen, mock_sleep):
+    def test_query_multiple_results(self, mock_urlopen, mock_limiter):
         vulns = [
             _make_nvd_vuln("CVE-2023-0001", 9.8, "kernel cve 1"),
             _make_nvd_vuln("CVE-2023-0002", 5.5, "kernel cve 2"),
@@ -192,6 +202,70 @@ class TestQueryNvdApi(unittest.TestCase):
 
         results = query_nvd_api("linux kernel 2.6")
         self.assertEqual(len(results), 3)
+
+    # --- HTTP 403 retry with exponential back-off ---
+    @patch("tools.security_auditor.time.sleep")
+    @patch("tools.security_auditor._public_rate_limiter")
+    @patch("tools.security_auditor.urllib.request.urlopen")
+    def test_retry_on_403_then_success(self, mock_urlopen, mock_limiter, mock_sleep):
+        """First call returns 403, second succeeds."""
+        error_403 = urllib.error.HTTPError(
+            url="https://example.com", code=403, msg="Forbidden",
+            hdrs=None, fp=None,
+        )
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = _make_nvd_response()
+        mock_resp.__enter__ = MagicMock(return_value=mock_resp)
+        mock_resp.__exit__ = MagicMock(return_value=False)
+        mock_urlopen.side_effect = [error_403, mock_resp]
+
+        results = query_nvd_api("linux kernel 2.6")
+        self.assertEqual(len(results), 1)
+        # sleep(1) for first back-off (2**0)
+        mock_sleep.assert_any_call(1)
+
+    @patch("tools.security_auditor.time.sleep")
+    @patch("tools.security_auditor._public_rate_limiter")
+    @patch("tools.security_auditor.urllib.request.urlopen")
+    def test_retry_on_403_all_fail(self, mock_urlopen, mock_limiter, mock_sleep):
+        """All retries return 403 — should return empty."""
+        error_403 = urllib.error.HTTPError(
+            url="https://example.com", code=403, msg="Forbidden",
+            hdrs=None, fp=None,
+        )
+        mock_urlopen.side_effect = error_403
+        results = query_nvd_api("linux kernel 2.6")
+        self.assertEqual(results, [])
+        # Should have been called NVD_MAX_RETRIES times
+        self.assertEqual(mock_urlopen.call_count, NVD_MAX_RETRIES)
+
+    # --- HTTP 404 graceful skip ---
+    @patch("tools.security_auditor._public_rate_limiter")
+    @patch("tools.security_auditor.urllib.request.urlopen")
+    def test_404_returns_empty(self, mock_urlopen, mock_limiter):
+        error_404 = urllib.error.HTTPError(
+            url="https://example.com", code=404, msg="Not Found",
+            hdrs=None, fp=None,
+        )
+        mock_urlopen.side_effect = error_404
+        results = query_nvd_api("nonexistent cpe")
+        self.assertEqual(results, [])
+
+    # --- NVD_API_KEY environment variable ---
+    @patch("tools.security_auditor._keyed_rate_limiter")
+    @patch("tools.security_auditor.urllib.request.urlopen")
+    def test_env_api_key_used(self, mock_urlopen, mock_keyed):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = _make_nvd_response()
+        mock_resp.__enter__ = MagicMock(return_value=mock_resp)
+        mock_resp.__exit__ = MagicMock(return_value=False)
+        mock_urlopen.return_value = mock_resp
+
+        with patch.dict(os.environ, {"NVD_API_KEY": "env-key-123"}):
+            results = query_nvd_api("linux kernel 2.6")
+        self.assertEqual(len(results), 1)
+        # Should use keyed limiter because env var is set
+        mock_keyed.wait.assert_called()
 
 
 class TestScanDeviceVersions(unittest.TestCase):
@@ -409,6 +483,50 @@ class TestCacheCveData(unittest.TestCase):
             self.assertEqual(len(loaded), 2)
         finally:
             os.unlink(path)
+
+
+class TestNvdRateLimiter(unittest.TestCase):
+    """Unit tests for the _NvdRateLimiter helper class."""
+
+    @patch("tools.security_auditor.time.sleep")
+    @patch("tools.security_auditor.time.monotonic")
+    def test_no_sleep_under_limit(self, mock_mono, mock_sleep):
+        """Requests under the limit should not trigger a sleep."""
+        limiter = _NvdRateLimiter(max_requests=3, window=30.0)
+        # Simulate three calls at t=0, t=1, t=2
+        mock_mono.side_effect = [0.0, 0.0, 1.0, 1.0, 2.0, 2.0]
+        limiter.wait()
+        limiter.wait()
+        limiter.wait()
+        mock_sleep.assert_not_called()
+
+    @patch("tools.security_auditor.time.sleep")
+    @patch("tools.security_auditor.time.monotonic")
+    def test_sleeps_when_limit_reached(self, mock_mono, mock_sleep):
+        """Fourth request within window should cause a sleep."""
+        limiter = _NvdRateLimiter(max_requests=2, window=10.0)
+        # First two calls at t=0 and t=1
+        mock_mono.side_effect = [
+            0.0, 0.0,   # first wait(): check + record
+            1.0, 1.0,   # second wait(): check + record
+            2.0,         # third wait(): check (limit reached, oldest=0.0)
+            # after sleep: monotonic for discard + record
+            10.5, 10.5,
+        ]
+        limiter.wait()
+        limiter.wait()
+        limiter.wait()
+        mock_sleep.assert_called_once()
+        # Sleep duration should be ~8.0 (window 10 - elapsed 2)
+        sleep_arg = mock_sleep.call_args[0][0]
+        self.assertAlmostEqual(sleep_arg, 8.0, places=1)
+
+    def test_reset_clears_timestamps(self):
+        limiter = _NvdRateLimiter(max_requests=5, window=30.0)
+        limiter._timestamps.append(1.0)
+        limiter._timestamps.append(2.0)
+        limiter.reset()
+        self.assertEqual(len(limiter._timestamps), 0)
 
 
 if __name__ == "__main__":
