@@ -1,0 +1,49 @@
+# Dockerfile for Squeezebox Touch testing and emulation environment
+#
+# Includes QEMU for ARM emulation, CramFS/MTD tools for filesystem
+# testing, and Python test dependencies.
+#
+# Build:
+#   docker build -t squeezebox-test -f build/Dockerfile.test .
+#
+# Run tests:
+#   docker run --rm squeezebox-test
+#
+# Run specific tests:
+#   docker run --rm squeezebox-test python3 -m pytest tests/ -k "emulation" -v
+
+FROM ubuntu:22.04
+
+LABEL maintainer="fdittgen-png"
+LABEL description="Squeezebox Touch test and emulation environment"
+
+# Avoid interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install base tools for ARM emulation and firmware analysis
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    python3-dev \
+    qemu-user-static \
+    qemu-system-arm \
+    mtd-utils \
+    cramfsprogs \
+    binwalk \
+    ssh \
+    openssh-client \
+    curl \
+    wget \
+    file \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python test dependencies
+COPY pyproject.toml /app/
+WORKDIR /app
+RUN pip3 install -e ".[dev]"
+
+# Copy project source
+COPY . /app/
+
+# Run tests by default
+CMD ["python3", "-m", "pytest", "tests/", "-v"]

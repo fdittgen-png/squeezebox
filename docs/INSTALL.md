@@ -126,6 +126,43 @@ To erase all custom settings and return to a clean state (while keeping the curr
 
 This removes all user configuration changes stored in the overlay filesystem, restoring the default state of the installed firmware.
 
+## CLI-Based Install Workflow
+
+The Python CLI tools can assist with installation preparation and verification.
+
+### Pre-Install Checks
+
+```bash
+# Run flash wear audit before writing new firmware
+python -m tools flash audit
+
+# Run security audit on the firmware
+python -m tools security audit
+```
+
+### Firmware Operations
+
+```bash
+# Package firmware from a build manifest
+python -m tools firmware pack --manifest manifest.json --output fab4.bin
+
+# Verify a firmware binary before installing
+python -m tools firmware verify fab4.bin
+
+# Extract firmware to inspect contents
+python -m tools firmware extract fab4.bin --output ./inspected/
+```
+
+### Device Connection Testing
+
+```bash
+# Show hardware test definitions
+python -m tools hardware info
+
+# Query LMS for player status
+python -m tools lms status --player 00:04:20:xx:xx:xx --host <lms-ip>
+```
+
 ## Post-Installation
 
 After successful installation:

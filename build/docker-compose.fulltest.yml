@@ -1,0 +1,81 @@
+# Docker Compose for full test orchestration.
+#
+# Runs unit tests, integration tests (with LMS), and emulation tests.
+#
+# Usage:
+#   # Run all test services
+#   docker compose -f build/docker-compose.fulltest.yml up --abort-on-container-exit
+#
+#   # Run only unit tests
+#   docker compose -f build/docker-compose.fulltest.yml up test-unit
+#
+#   # Run integration tests (starts LMS automatically)
+#   docker compose -f build/docker-compose.fulltest.yml up test-integration
+#
+#   # Run emulation tests
+#   docker compose -f build/docker-compose.fulltest.yml up test-emulation
+
+services:
+  # Unit tests - no external dependencies
+  test-unit:
+    build:
+      context: ..
+      dockerfile: build/Dockerfile.test
+    container_name: squeezebox-test-unit
+    command: ["python3", "-m", "pytest", "tests/", "-v", "--ignore=tests/integration"]
+    volumes:
+      - ..:/app
+
+  # LMS server for integration tests
+  lms:
+    image: lmscommunity/lyrionmusicserver:latest
+    container_name: squeezebox-test-lms
+    ports:
+      - "9000:9000"
+      - "9090:9090"
+      - "3483:3483"
+      - "3483:3483/udp"
+    environment:
+      - TZ=UTC
+      - PUID=1000
+      - PGID=1000
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+    volumes:
+      - lms-fulltest-config:/config
+      - lms-fulltest-playlists:/playlists
+
+  # Integration tests - depends on LMS
+  test-integration:
+    build:
+      context: ..
+      dockerfile: build/Dockerfile.test
+    container_name: squeezebox-test-integration
+    command: ["python3", "-m", "pytest", "tests/integration/", "-v", "-m", "integration"]
+    environment:
+      - LMS_HOST=lms
+      - LMS_PORT=9090
+    depends_on:
+      lms:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+
+  # Emulation tests - QEMU and CramFS tools
+  test-emulation:
+    build:
+      context: ..
+      dockerfile: build/Dockerfile.test
+    container_name: squeezebox-test-emulation
+    command: ["python3", "-m", "pytest", "tests/", "-v", "-k", "emulation or cramfs or qemu"]
+    privileged: true
+    volumes:
+      - ..:/app
+
+volumes:
+  lms-fulltest-config:
+  lms-fulltest-playlists:

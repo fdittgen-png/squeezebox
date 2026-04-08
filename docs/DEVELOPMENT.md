@@ -2,6 +2,116 @@
 
 This document covers development workflows for the Squeezebox Touch custom firmware project.
 
+## Python Development Environment
+
+### Prerequisites
+
+- Python 3.9 or later
+- pip
+
+### Setup
+
+```bash
+# Clone the repository
+git clone https://github.com/fdittgen-png/squeezebox.git
+cd squeezebox
+
+# Install in development mode with test dependencies
+pip install -e ".[dev]"
+```
+
+### Using the CLI
+
+The project provides a unified CLI with 17 subcommands for firmware operations, build management, service control, and testing.
+
+```bash
+# Show all available commands
+python -m tools --help
+
+# Show version
+python -m tools --version
+```
+
+See [CLI.md](CLI.md) for the full command reference.
+
+## Running Tests
+
+### Unit Tests
+
+```bash
+# Run all unit tests
+python -m pytest tests/ -v
+
+# Run a specific test file
+python -m pytest tests/test_firmware_packager.py -v
+
+# Run a specific test function
+python -m pytest tests/test_firmware_packager.py::TestPackageFirmware::test_valid_manifest -v
+```
+
+### Test Coverage
+
+```bash
+# Run with coverage report
+python -m pytest tests/ --cov=tools --cov-report=term-missing
+
+# Generate HTML coverage report
+python -m pytest tests/ --cov=tools --cov-report=html
+open htmlcov/index.html
+```
+
+### Integration Tests
+
+Integration tests require a running LMS instance. Use Docker Compose to start one:
+
+```bash
+# Start LMS for integration testing
+docker compose -f build/docker-compose.test.yml up -d
+
+# Wait for LMS to be healthy, then run integration tests
+python -m pytest tests/integration/ -v -m integration
+
+# Stop LMS when done
+docker compose -f build/docker-compose.test.yml down
+```
+
+### Emulation Tests
+
+Emulation tests use QEMU and CramFS tools to test firmware operations. These require the test Docker image:
+
+```bash
+# Build the test image
+docker build -t squeezebox-test -f build/Dockerfile.test .
+
+# Run emulation tests
+docker run --rm --privileged squeezebox-test \
+    python3 -m pytest tests/ -v -k "emulation or cramfs or qemu"
+```
+
+### Full Test Suite
+
+Use the test runner script to run everything:
+
+```bash
+# Run unit tests only (default)
+./build/run-tests.sh unit
+
+# Run integration tests (starts LMS automatically)
+./build/run-tests.sh integration
+
+# Run emulation tests (builds Docker image)
+./build/run-tests.sh emulation
+
+# Run all test suites
+./build/run-tests.sh all
+```
+
+Or use Docker Compose for full orchestration:
+
+```bash
+docker compose -f build/docker-compose.fulltest.yml up --abort-on-container-exit
+```
+
 ## Development Workflows
 
 ### SD Card Boot Script Workflow
@@ -27,6 +137,28 @@ This allows testing changes without modifying the on-device firmware.
         shairport-sync    # Custom binary
 ```
 
+### SD Card Dev Workflow
+
+For iterative development using an SD card:
+
+1. Prepare the SD card with a FAT32 partition.
+2. Copy your modified files to the overlay directory.
+3. Insert the card and reboot the Touch.
+4. Test your changes.
+5. SSH in for live debugging if needed.
+6. Power off, remove the SD card, make changes on your workstation, repeat.
+
+```bash
+# Mount the SD card on your workstation
+mount /dev/sdX1 /mnt/sdcard
+
+# Copy updated files
+cp -r output/overlay/* /mnt/sdcard/overlay/
+
+# Safely eject
+umount /mnt/sdcard
+```
+
 ### SSH Deploy Workflow
 
 For quick iteration on individual binaries or scripts:
@@ -50,6 +182,24 @@ For deploying multiple files:
 ```bash
 # Use rsync for bulk deploys
 rsync -avz ./deploy-root/ root@<touch-ip>:/
+```
+
+### Device Testing
+
+Connect to a real Squeezebox Touch for on-device testing:
+
+```bash
+# Verify device connectivity
+ssh root@<touch-ip> "uname -a"
+
+# Show hardware test definitions
+python -m tools hardware info
+
+# Check flash wear levels
+python -m tools flash audit
+
+# Run security audit
+python -m tools security audit
 ```
 
 ## Lua Applet Development (SqueezePlay)
@@ -111,14 +261,7 @@ ssh root@<touch-ip> /etc/init.d/squeezeplay restart
 
 ## Python Tools Development
 
-The `tools/` directory contains Python utilities for build orchestration and issue analysis.
-
-### Project Setup
-
-```bash
-# Install in development mode
-pip install -e ".[dev]"
-```
+The `tools/` directory contains Python utilities for build orchestration, firmware management, and device testing.
 
 ### Tools Overview
 
@@ -126,39 +269,37 @@ pip install -e ".[dev]"
 |------|-------------|
 | `tools/issue_analyzer.py` | Analyzes GitHub issues for parallelizable work |
 | `tools/orchestrator.py` | Dispatches parallel subagent work streams |
+| `tools/firmware_packager.py` | Firmware packaging, verification, extraction |
+| `tools/build_env.py` | Build environment setup and Dockerfile generation |
+| `tools/toolchain.py` | Cross-compilation toolchain management |
+| `tools/service_manager.py` | Service lifecycle and memory budget management |
+| `tools/alsa_config.py` | ALSA audio configuration generation |
+| `tools/security_auditor.py` | Security audit and CVE tracking |
+| `tools/flash_manager.py` | Flash wear monitoring and audit |
+| `tools/streaming_config.py` | Streaming service compatibility matrix |
+| `tools/hardware_tester.py` | Hardware test definitions and execution |
+| `tools/lms_client.py` | LMS CLI protocol client |
 
 ### Adding New Tools
 
 1. Create a new module in `tools/`.
 2. Add any new dependencies to `pyproject.toml`.
-3. Write tests in `tests/`.
-4. Ensure the tool works with both local development and CI.
+3. Register the subcommand in `tools/__main__.py`.
+4. Write tests in `tests/`.
+5. Ensure the tool works with both local development and CI.
 
 ## Testing
-
-### Running Tests
-
-```bash
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=tools --cov-report=term-missing
-
-# Run a specific test file
-pytest tests/test_issue_analyzer.py
-
-# Run a specific test
-pytest tests/test_issue_analyzer.py::test_function_name -v
-```
 
 ### Test Structure
 
 ```
 tests/
   __init__.py
-  test_issue_analyzer.py    # Tests for issue analysis tool
-  test_orchestrator.py      # Tests for orchestrator tool
+  integration/            # Integration tests (require LMS)
+  test_issue_analyzer.py  # Tests for each tools/ module
+  test_orchestrator.py
+  test_firmware_packager.py
+  ...
 ```
 
 ### Writing Tests
@@ -169,6 +310,7 @@ Follow these conventions:
 - Test functions: `test_<description>()`
 - Use `pytest` fixtures for shared setup
 - Mock external dependencies (network, GitHub API)
+- Use stdlib only in production code; pytest and pytest-cov are dev-only dependencies
 
 ```python
 import pytest
@@ -184,8 +326,8 @@ def test_analyze_issue_returns_work_streams():
 
 For on-device testing:
 
-- **test_runner** — Executes test suites on the Squeezebox Touch hardware, reporting pass/fail and timing.
-- **resource_profiler** — Monitors CPU, memory, and I/O during test runs to detect resource constraints.
+- **test_runner** -- Executes test suites on the Squeezebox Touch hardware, reporting pass/fail and timing.
+- **resource_profiler** -- Monitors CPU, memory, and I/O during test runs to detect resource constraints.
 
 ```bash
 # Profile a service startup
@@ -221,7 +363,7 @@ fix/issue-22-memory-leak
 
 ### Code Style
 
-- **Python:** Follow PEP 8. Use type hints where practical.
+- **Python:** Follow PEP 8. Use type hints where practical. stdlib only for production code.
 - **Lua:** Follow existing SqueezePlay conventions. 4-space indentation.
 - **Shell scripts:** Use `#!/bin/bash`, quote variables, use `set -e`.
 - **C/C++:** Follow the existing SqueezeOS coding style (Linux kernel style for kernel modules).
