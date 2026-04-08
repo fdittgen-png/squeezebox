@@ -3,25 +3,25 @@
 Public API re-exports grouped by domain.
 """
 
-from tools.alsa_config import (
+from tools.deploy.alsa_config import (
     ALSADevice,
     AudioPath,
     MixerConfig,
     generate_asoundrc,
     validate_alsa_config,
 )
-from tools.alsa_deployer import (
+from tools.deploy.alsa_deployer import (
     ALSATestResult,
     deploy_alsa_config,
 )
-from tools.bluos_api import (
+from tools.bluos.api import (
     BluOSEndpoint,
     BluOSHTTPHandler,
     BluOSHTTPServer,
     RequestParams,
 )
-from tools.bluos_bridge import LMSBridge, StatusField, parse_lms_status, translate_command
-from tools.bluos_facade import (
+from tools.bluos.bridge import LMSBridge, StatusField, parse_lms_status, translate_command
+from tools.bluos.facade import (
     BluOSAPIHandler,
     BluOSFacade,
     BluOSStatus,
@@ -29,32 +29,32 @@ from tools.bluos_facade import (
     LSDPResponder,
     PlayState,
 )
-from tools.bluos_lsdp import LSDPPacket, LSDPServer, decode_packet, encode_packet
-from tools.bluos_mdns import MDNSAnnouncer, ServiceRecord
-from tools.build_pipeline import BuildConfig, BuildPipeline, BuildStage, BuildStatus
-from tools.cramfs_builder import CramFSImage, RootFSEntry
-from tools.cramfs_overlay import PackageConfig, SpaceBudget
-from tools.deployer import DeployResult, DeployTarget, SSHConfig, deploy_all, deploy_config
-from tools.device_connector import (
+from tools.bluos.lsdp import LSDPPacket, LSDPServer, decode_packet, encode_packet
+from tools.bluos.mdns import MDNSAnnouncer, ServiceRecord
+from tools.build.pipeline import BuildConfig, BuildPipeline, BuildStage, BuildStatus
+from tools.firmware.cramfs_builder import CramFSImage, RootFSEntry
+from tools.firmware.cramfs_overlay import PackageConfig, SpaceBudget
+from tools.deploy.deployer import DeployResult, DeployTarget, SSHConfig, deploy_all, deploy_config
+from tools.device.connector import (
     ConnectionStatus,
     DeviceConfig,
     DeviceConnection,
     discover_devices,
 )
-from tools.device_simulator import DeviceProfile, SimulatedDevice
-from tools.firmware_extractor import FirmwareContents, PartitionLayout, extract_firmware_bin
-from tools.firmware_packager import (
+from tools.device.simulator import DeviceProfile, SimulatedDevice
+from tools.firmware.extractor import FirmwareContents, PartitionLayout, extract_firmware_bin
+from tools.firmware.packager import (
     FirmwareManifest,
     FirmwareVersion,
     package_firmware,
     verify_firmware,
 )
-from tools.firmware_validator import run_validation_suite
-from tools.flash_manager import TmpfsMount, WriteAuditEntry, WriteTarget
-from tools.flash_simulator import NANDConfig, SimulatedNAND
-from tools.ha_integration import HAIntegration, IntegrationConfig
-from tools.hardware_tester import BoardRevision, DeviceInfo, HardwareComponent
-from tools.lms_client import LMSCommand, LMSConfig, LMSResponse
+from tools.firmware.validator import run_validation_suite
+from tools.storage.flash_manager import TmpfsMount, WriteAuditEntry, WriteTarget
+from tools.storage.flash_simulator import NANDConfig, SimulatedNAND
+from tools.services.ha_integration import HAIntegration, IntegrationConfig
+from tools.device.hardware_tester import BoardRevision, DeviceInfo, HardwareComponent
+from tools.streaming.lms_client import LMSCommand, LMSConfig, LMSResponse
 from tools.report_format import (
     format_box,
     format_header,
@@ -63,7 +63,7 @@ from tools.report_format import (
     format_status_line,
     format_table,
 )
-from tools.security_auditor import (
+from tools.security.security_auditor import (
     CVEEntry,
     CVESeverity,
     SystemComponent,
