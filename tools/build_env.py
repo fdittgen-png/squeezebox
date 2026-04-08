@@ -1,17 +1,11 @@
-"""Deprecated: use tools.build_pipeline instead.
+"""Backward compatibility -- use tools.build.env instead."""
+import importlib as _importlib
+import sys as _sys
 
-This module is a backward-compatibility shim.  All classes, constants, and
-functions that used to live here have been consolidated into
-``tools.build_pipeline`` (GitHub issue #87).
-"""
+# Import the real module from its new location
+_real = _importlib.import_module("tools.build.env")
 
-from tools.build_pipeline import (  # noqa: F401 -- re-exports
-    BuildConfig,
-    DEFAULT_CONFIG,
-    build_firmware,
-    clone_sources,
-    format_build_instructions,
-    generate_docker_compose,
-    generate_dockerfile,
-    validate_build_prerequisites,
-)
+# Make sys.modules["tools.build_env"] point to the real module so that
+# ``from tools.build_env import X`` and ``@patch("tools.build_env.X")``
+# both resolve to the real module's namespace.
+_sys.modules[__name__] = _real

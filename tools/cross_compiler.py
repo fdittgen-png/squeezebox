@@ -1,22 +1,11 @@
-"""Deprecated: use tools.cross_compile_runner instead.
+"""Backward compatibility -- use tools.build.cross_compiler instead."""
+import importlib as _importlib
+import sys as _sys
 
-This module is a backward-compatibility shim.  All classes, constants, and
-functions that used to live here have been consolidated into
-``tools.cross_compile_runner`` (GitHub issue #87).
-"""
+# Import the real module from its new location
+_real = _importlib.import_module("tools.build.cross_compiler")
 
-from tools.cross_compile_runner import (  # noqa: F401 -- re-exports
-    _BINARY_SIZE_ESTIMATES,
-    _DEFAULT_CONFIGURE_ARGS,
-    PACKAGES,
-    CrossCompileConfig,
-    PackageSource,
-    _generate_make_commands,
-    check_dependencies,
-    estimate_binary_size,
-    format_package_summary,
-    generate_autotools_commands,
-    generate_build_script,
-    generate_cmake_commands,
-    generate_integration_config,
-)
+# Make sys.modules["tools.cross_compiler"] point to the real module so that
+# ``from tools.cross_compiler import X`` and ``@patch("tools.cross_compiler.X")``
+# both resolve to the real module's namespace.
+_sys.modules[__name__] = _real
