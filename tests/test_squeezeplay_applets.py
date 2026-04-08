@@ -234,8 +234,8 @@ class TestGenerateSettingsApplet:
 
     def test_empty_services(self):
         lua = generate_settings_applet([])
-        assert "ServiceSettingsApplet:init()" in lua
-        assert "self.window:addWidget(menu)" in lua
+        assert "ServiceSettingsApplet:menu(menuItem)" in lua
+        assert "window:addWidget(menu)" in lua
 
     def test_hyphenated_service_name(self):
         lua = generate_settings_applet(["shairport-sync"])
@@ -268,7 +268,7 @@ class TestGenerateBrowserApplet:
 
     def test_empty_services(self):
         lua = generate_browser_applet([])
-        assert "StreamingBrowserApplet:init()" in lua
+        assert "StreamingBrowserApplet:menu(menuItem)" in lua
 
     def test_service_icon(self):
         lua = generate_browser_applet(["Spotify"])
