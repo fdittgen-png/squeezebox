@@ -138,3 +138,43 @@ class TestBuildBadge:
         content = _read_workflow()
         assert "badge.svg" in content
         assert "fdittgen-png/squeezebox" in content
+
+
+# ---------------------------------------------------------------------------
+# Workflow triggers
+# ---------------------------------------------------------------------------
+
+class TestWorkflowTriggers:
+
+    def test_triggers_on_push_to_main(self):
+        content = _read_workflow()
+        assert "push:" in content
+        assert "branches: [main]" in content
+
+    def test_triggers_on_pull_request(self):
+        content = _read_workflow()
+        assert "pull_request:" in content
+
+    def test_triggers_on_version_tags(self):
+        content = _read_workflow()
+        assert 'tags: ["v*"]' in content
+
+
+# ---------------------------------------------------------------------------
+# Workflow structure
+# ---------------------------------------------------------------------------
+
+class TestWorkflowStructure:
+
+    def test_workflow_name_present(self):
+        content = _read_workflow()
+        assert "name: Build Firmware" in content
+
+    def test_test_job_uses_python(self):
+        content = _read_workflow()
+        assert "setup-python@v5" in content
+        assert 'python-version: "3.11"' in content
+
+    def test_integration_needs_test(self):
+        content = _read_workflow()
+        assert "needs: test" in content

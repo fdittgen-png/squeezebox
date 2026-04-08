@@ -10,9 +10,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
+
+
+class SqueezeboxError(Exception):
+    """Domain-specific error for squeezebox-tools operations."""
 
 
 def _get_version() -> str:
@@ -45,7 +50,10 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (ConnectionError, TimeoutError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -64,7 +72,10 @@ def _cmd_dispatch(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (ConnectionError, TimeoutError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -81,7 +92,10 @@ def _cmd_firmware_pack(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (FileNotFoundError, PermissionError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -97,7 +111,10 @@ def _cmd_firmware_verify(args: argparse.Namespace) -> int:
         else:
             print("VALID" if ok else "INVALID")
         return 0 if ok else 1
-    except Exception as exc:
+    except (FileNotFoundError, PermissionError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -114,7 +131,10 @@ def _cmd_firmware_extract(args: argparse.Namespace) -> int:
             for key, val in result.items():
                 print(f"{key}: {val}")
         return 0
-    except Exception as exc:
+    except (FileNotFoundError, PermissionError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -130,7 +150,10 @@ def _cmd_build_info(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (FileNotFoundError, PermissionError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -146,7 +169,10 @@ def _cmd_build_dockerfile(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (FileNotFoundError, PermissionError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -162,7 +188,10 @@ def _cmd_toolchain_info(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (subprocess.SubprocessError, FileNotFoundError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -178,7 +207,10 @@ def _cmd_toolchain_env_script(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (subprocess.SubprocessError, FileNotFoundError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -201,7 +233,10 @@ def _cmd_services_list(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (subprocess.SubprocessError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -226,7 +261,10 @@ def _cmd_services_check_memory(args: argparse.Namespace) -> int:
                 print(f"  {name}: {mem} MB")
             print(f"  Headroom: {headroom} MB")
         return 0
-    except Exception as exc:
+    except (subprocess.SubprocessError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -249,7 +287,10 @@ def _cmd_alsa_generate(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (FileNotFoundError, PermissionError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -269,7 +310,10 @@ def _cmd_security_audit(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (FileNotFoundError, PermissionError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -292,7 +336,10 @@ def _cmd_flash_audit(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (FileNotFoundError, PermissionError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -308,7 +355,10 @@ def _cmd_streaming_matrix(args: argparse.Namespace) -> int:
         else:
             print(result)
         return 0
-    except Exception as exc:
+    except (ConnectionError, TimeoutError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -339,7 +389,10 @@ def _cmd_hardware_info(args: argparse.Namespace) -> int:
         else:
             print(output)
         return 0
-    except Exception as exc:
+    except (subprocess.SubprocessError, FileNotFoundError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -374,7 +427,10 @@ def _cmd_lms_status(args: argparse.Namespace) -> int:
         else:
             print(format_status(response))
         return 0
-    except Exception as exc:
+    except (ConnectionError, TimeoutError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -567,7 +623,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         parser.print_help()
         return 2
 
-    return args.func(args)
+    try:
+        return args.func(args)
+    except Exception as exc:
+        print(f"Unexpected error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -7,13 +7,11 @@ testing of OTA updates, slot switching, and rollback without real hardware.
 from __future__ import annotations
 
 import hashlib
-import json
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional
-
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -297,8 +295,6 @@ def simulate_update_cycle(
     image_path = Path(image_path)
     results: Dict = {"steps": [], "success": False}
     inactive = _inactive_slot(table)
-    previous_slot = table.active_slot
-
     # Step 1: Compute image checksum
     image_checksum = _sha256(image_path)
     results["steps"].append({

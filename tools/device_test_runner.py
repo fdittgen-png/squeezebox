@@ -13,13 +13,12 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
+from tools.binary_blob_manager import KNOWN_BLOBS
 from tools.device_connector import DeviceConfig, DeviceConnection
 from tools.hardware_tester import DEFAULT_TESTS, ComponentTest
 from tools.resource_profiler import SystemSnapshot, parse_meminfo
-from tools.binary_blob_manager import KNOWN_BLOBS
-
 
 # ---------------------------------------------------------------------------
 # Dataclasses

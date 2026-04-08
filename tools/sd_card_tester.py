@@ -12,21 +12,16 @@ References:
 
 from __future__ import annotations
 
-import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional
 
+from tools.device_connector import DeviceConnection
 from tools.sd_card_manager import (
     BootScript,
     BootScriptType,
     generate_boot_script,
-    generate_deploy_script,
-    generate_nfs_mount_script,
-    generate_debug_script,
     write_sd_card,
 )
-from tools.device_connector import DeviceConnection
-
 
 # ---------------------------------------------------------------------------
 # Result dataclass

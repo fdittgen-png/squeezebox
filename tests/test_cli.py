@@ -508,17 +508,14 @@ class TestErrorHandling:
         assert "tc fail" in err
 
     def test_hardware_info_error(self):
-        with mock.patch("tools.hardware_tester.DEFAULT_TESTS",
-                        new_callable=mock.PropertyMock,
-                        side_effect=RuntimeError("hw fail")):
-            # DEFAULT_TESTS is a list, not easy to mock as property.
-            # Instead, mock the import path.
-            pass
-        # Test error path by making the function raise
-        with mock.patch("tools.__main__._cmd_hardware_info",
-                        side_effect=RuntimeError("hw fail")):
-            # Direct func call
-            pass
+        # Mock DEFAULT_TESTS with an object that raises on iteration
+        class _RaisingList:
+            def __iter__(self):
+                raise RuntimeError("hw fail")
+        with mock.patch("tools.hardware_tester.DEFAULT_TESTS", _RaisingList()):
+            code, out, err = run_cli("hardware", "info")
+        assert code == 1
+        assert "hw fail" in err
 
     def test_streaming_matrix_error(self):
         with mock.patch("tools.streaming_config.format_service_matrix",

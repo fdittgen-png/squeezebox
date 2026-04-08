@@ -10,12 +10,10 @@ Addresses GitHub issues #60-63: Simulation infrastructure.
 
 from __future__ import annotations
 
-import re
 import textwrap
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 from unittest.mock import MagicMock
-
 
 # ---------------------------------------------------------------------------
 # Device profile
@@ -367,7 +365,7 @@ class SimulatedDevice:
         """
         device = self
 
-        def _fake_run(cmd_list, **kwargs):
+        def _fake_run(cmd_list, **kwargs) -> MagicMock:
             # The remote command is the last element in the ssh invocation
             if isinstance(cmd_list, (list, tuple)):
                 remote_cmd = cmd_list[-1]

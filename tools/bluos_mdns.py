@@ -22,8 +22,7 @@ import socket
 import struct
 import threading
 from dataclasses import dataclass, field
-from typing import Optional, Callable, List, Dict, Tuple
-
+from typing import Callable, Dict, List, Optional
 
 # ---------------------------------------------------------------------------
 # Constants

@@ -1,9 +1,9 @@
 # Dockerfile for SqueezeOS cross-compilation build environment
 #
-# The original SqueezeOS build environment was Ubuntu 8.04/10.04 (32-bit).
-# Since ubuntu:10.04 is no longer available on Docker Hub, we use ubuntu:14.04
-# (i386) as the closest working alternative that supports the required
-# toolchain and BitBake version.
+# We use i386/ubuntu:18.04 because SqueezeOS ARM cross-compilation requires
+# 32-bit host tools. The original build environment was Ubuntu 8.04/10.04
+# (32-bit); 18.04 (Bionic) is the newest Ubuntu LTS that ships an official
+# i386 image and still provides the legacy packages needed by BitBake/Poky.
 #
 # Build:
 #   docker build -t squeezeos-build build/
@@ -15,9 +15,9 @@
 # Build firmware:
 #   docker run --rm -v $(pwd)/sources:/build/sources \
 #       -v $(pwd)/output:/build/output squeezeos-build \
-#       /bin/bash -c "cd /build/sources/squeezeos && source poky/oe-init-build-env && bitbake fab4-image"
+#       /bin/bash -c "cd /build/sources/squeezeos && . poky/oe-init-build-env && bitbake fab4-image"
 
-FROM i386/ubuntu:14.04
+FROM i386/ubuntu:18.04
 
 LABEL maintainer="fdittgen-png"
 LABEL description="SqueezeOS cross-compilation build environment for fab4 (Squeezebox Touch)"
@@ -26,12 +26,17 @@ LABEL description="SqueezeOS cross-compilation build environment for fab4 (Squee
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Install build dependencies required by BitBake/Poky and the SqueezeOS build
+# Notes on package changes from 14.04 -> 18.04:
+#   - git-core is a transitional package, replaced by git
+#   - python/python-dev renamed to python2/python2-dev (Python 2 still needed by BitBake)
+#   - texi2html is no longer packaged separately; texinfo provides the same functionality
+#   - locales package is needed explicitly for locale-gen
+#   - cvs dropped from default repos; install from universe
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     git \
-    git-core \
-    python \
-    python-dev \
+    python2 \
+    python2-dev \
     texinfo \
     diffstat \
     chrpath \
@@ -43,7 +48,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     cvs \
     cpio \
     unzip \
-    texi2html \
     help2man \
     gcc-multilib \
     g++-multilib \
@@ -53,6 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     automake \
     libtool \
     quilt \
+    locales \
     && rm -rf /var/lib/apt/lists/*
 
 # Set locale to avoid BitBake warnings

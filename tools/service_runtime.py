@@ -12,14 +12,14 @@ import signal
 import subprocess
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 from tools.service_manager import (
+    DEFAULT_SERVICES,
     ServiceConfig,
     ServiceState,
-    DEFAULT_SERVICES,
     resolve_start_order,
     resolve_stop_order,
 )

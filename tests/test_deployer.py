@@ -15,6 +15,8 @@ Tests cover:
 - Error handling (connection refused, permission denied)
 """
 
+import os
+import shlex
 import subprocess
 from unittest.mock import MagicMock, patch, call
 
@@ -329,7 +331,9 @@ class TestBackupConfig:
         assert bak == "/etc/test.conf.bak"
         mock_cmd.assert_called_once()
         cmd_str = mock_cmd.call_args[0][1]
-        assert "cp /etc/test.conf /etc/test.conf.bak" in cmd_str
+        # Paths should be quoted with shlex.quote()
+        assert shlex.quote("/etc/test.conf") in cmd_str
+        assert shlex.quote("/etc/test.conf.bak") in cmd_str
 
     @patch("tools.deployer.run_ssh_command")
     def test_backup_nested_path(self, mock_cmd, ssh_config):
@@ -348,7 +352,9 @@ class TestRollbackConfig:
         mock_cmd.return_value = ("", "", 0)
         assert rollback_config(ssh_config, "/etc/test.conf") is True
         cmd_str = mock_cmd.call_args[0][1]
-        assert "cp /etc/test.conf.bak /etc/test.conf" in cmd_str
+        # Paths should be quoted with shlex.quote()
+        assert shlex.quote("/etc/test.conf.bak") in cmd_str
+        assert shlex.quote("/etc/test.conf") in cmd_str
 
     @patch("tools.deployer.run_ssh_command")
     def test_rollback_failure(self, mock_cmd, ssh_config):
@@ -603,3 +609,110 @@ class TestBuildDeployTargets:
     def test_logrotate_no_service(self):
         targets = _build_deploy_targets()
         assert targets["logrotate"].service_to_restart is None
+
+
+# ---------------------------------------------------------------------------
+# SSHConfig env-var password fallback
+# ---------------------------------------------------------------------------
+
+class TestSSHConfigPasswordEnv:
+    def test_password_from_env(self):
+        with patch.dict(os.environ, {"SQUEEZEBOX_SSH_PASSWORD": "fromenv"}):
+            cfg = SSHConfig(host="myhost")
+            assert cfg.password == "fromenv"
+
+    def test_explicit_password_overrides_env(self):
+        with patch.dict(os.environ, {"SQUEEZEBOX_SSH_PASSWORD": "fromenv"}):
+            cfg = SSHConfig(host="myhost", password="explicit")
+            assert cfg.password == "explicit"
+
+    def test_no_env_password_stays_none(self):
+        with patch.dict(os.environ, {}, clear=True):
+            cfg = SSHConfig(host="myhost")
+            assert cfg.password is None
+
+
+# ---------------------------------------------------------------------------
+# Shell-injection prevention tests
+# ---------------------------------------------------------------------------
+
+class TestShellQuoting:
+    @patch("tools.deployer.run_ssh_command")
+    def test_read_remote_file_quotes_path(self, mock_cmd, ssh_config):
+        mock_cmd.return_value = ("content", "", 0)
+        read_remote_file(ssh_config, "/etc/my file.conf")
+        cmd_str = mock_cmd.call_args[0][1]
+        assert shlex.quote("/etc/my file.conf") in cmd_str
+
+    @patch("tools.deployer.run_ssh_command")
+    def test_backup_quotes_paths(self, mock_cmd, ssh_config):
+        mock_cmd.return_value = ("", "", 0)
+        backup_config(ssh_config, "/etc/my file.conf")
+        cmd_str = mock_cmd.call_args[0][1]
+        assert shlex.quote("/etc/my file.conf") in cmd_str
+        assert shlex.quote("/etc/my file.conf.bak") in cmd_str
+
+    @patch("tools.deployer.run_ssh_command")
+    def test_rollback_quotes_paths(self, mock_cmd, ssh_config):
+        mock_cmd.return_value = ("", "", 0)
+        rollback_config(ssh_config, "/etc/my file.conf")
+        cmd_str = mock_cmd.call_args[0][1]
+        assert shlex.quote("/etc/my file.conf.bak") in cmd_str
+        assert shlex.quote("/etc/my file.conf") in cmd_str
+
+    @patch("tools.deployer.run_ssh_command")
+    def test_deploy_quotes_write_cmd(self, mock_cmd, ssh_config):
+        """The printf write command should quote the remote path."""
+        mock_cmd.return_value = ("", "", 0)
+        target = DeployTarget(
+            name="t", local_content="data",
+            remote_path="/etc/my file.conf",
+            file_mode="0644",
+        )
+        deploy_config(ssh_config, target)
+        # Find the printf call (3rd SSH call: read, backup, write)
+        write_call = mock_cmd.call_args_list[2]
+        cmd_str = write_call[0][1]
+        assert shlex.quote("/etc/my file.conf") in cmd_str
+
+    @patch("tools.deployer.run_ssh_command")
+    def test_deploy_quotes_chmod(self, mock_cmd, ssh_config):
+        """chmod command should quote the remote path."""
+        mock_cmd.return_value = ("", "", 0)
+        target = DeployTarget(
+            name="t", local_content="data",
+            remote_path="/etc/my file.conf",
+            file_mode="0644",
+        )
+        deploy_config(ssh_config, target)
+        # chmod is the 4th SSH call
+        chmod_call = mock_cmd.call_args_list[3]
+        cmd_str = chmod_call[0][1]
+        assert shlex.quote("/etc/my file.conf") in cmd_str
+
+    @patch("tools.deployer.run_ssh_command")
+    def test_deploy_invalid_service_name_rejected(self, mock_cmd, ssh_config):
+        """Service names with shell metacharacters should be rejected."""
+        mock_cmd.return_value = ("", "", 0)
+        target = DeployTarget(
+            name="t", local_content="data",
+            remote_path="/etc/test.conf",
+            service_to_restart="bad; rm -rf /",
+            file_mode="0644",
+        )
+        result = deploy_config(ssh_config, target)
+        assert result.success is False
+        assert "Invalid service name" in result.error
+
+    @patch("tools.deployer.run_ssh_command")
+    def test_deploy_valid_service_name_accepted(self, mock_cmd, ssh_config):
+        """Valid service names (alphanumeric, hyphens, underscores) work."""
+        mock_cmd.return_value = ("", "", 0)
+        target = DeployTarget(
+            name="t", local_content="data",
+            remote_path="/etc/test.conf",
+            service_to_restart="my-service_v2",
+            file_mode="0644",
+        )
+        result = deploy_config(ssh_config, target)
+        assert result.success is True

@@ -169,8 +169,9 @@ cmd_build() {
     log_info "Packaging firmware..."
     if command -v python3 &>/dev/null; then
         cd "$PROJECT_ROOT"
-        python3 -m tools.firmware_packager pack \
-            --manifest <(cat <<MANIFEST
+        MANIFEST_TMP=$(mktemp /tmp/squeezeos-manifest.XXXXXX)
+        trap 'rm -f "$MANIFEST_TMP"' EXIT
+        cat > "$MANIFEST_TMP" <<MANIFEST
 {
     "version": {"major": 9, "minor": 0, "patch": 0, "revision": 1},
     "board_type": "fab4",
@@ -178,7 +179,9 @@ cmd_build() {
     "rootfs_path": "$OUTPUT_DIR/root.cramfs"
 }
 MANIFEST
-        ) -o "$OUTPUT_DIR/fab4-firmware.bin"
+        python3 -m tools.firmware_packager pack \
+            --manifest "$MANIFEST_TMP" -o "$OUTPUT_DIR/fab4-firmware.bin"
+        rm -f "$MANIFEST_TMP"
         log_info "Firmware packaged: $OUTPUT_DIR/fab4-firmware.bin"
     else
         log_error "python3 not found, skipping firmware packaging"

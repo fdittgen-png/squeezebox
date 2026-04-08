@@ -14,8 +14,7 @@ import os
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
-
+from typing import Dict, List, Tuple
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -109,7 +108,11 @@ def extract_firmware_bin(bin_path: str, output_dir: str) -> FirmwareContents:
 
     # Parse version
     version_path = outdir / "jive.version"
-    version = version_path.read_text().strip().splitlines()[0] if version_path.exists() else "unknown"
+    version = (
+        version_path.read_text().strip().splitlines()[0]
+        if version_path.exists()
+        else "unknown"
+    )
 
     # Identify extra files
     extras = sorted(names - required)

@@ -109,7 +109,10 @@ def define_playback_tests() -> list[TestCase]:
             name="airplay_mdns_advertised",
             category=TestCategory.AIRPLAY,
             description="Verify AirPlay service is advertised via mDNS",
-            command="avahi-browse -t _raop._tcp 2>/dev/null | grep -q 'Squeezebox' && echo OK || echo FAIL",
+            command=(
+                "avahi-browse -t _raop._tcp 2>/dev/null"
+                " | grep -q 'Squeezebox' && echo OK || echo FAIL"
+            ),
             expected_result="OK",
             timeout=15,
         ),
@@ -134,7 +137,10 @@ def define_playback_tests() -> list[TestCase]:
             name="bluos_api_responding",
             category=TestCategory.BLUOS,
             description="Verify BluOS API responds on port 11000",
-            command="curl -s -o /dev/null -w '%{http_code}' http://localhost:11000/Status && echo OK || echo FAIL",
+            command=(
+                "curl -s -o /dev/null -w '%{http_code}'"
+                " http://localhost:11000/Status && echo OK || echo FAIL"
+            ),
             expected_result="OK",
             timeout=15,
         ),
@@ -142,7 +148,10 @@ def define_playback_tests() -> list[TestCase]:
             name="bluos_mdns_advertised",
             category=TestCategory.BLUOS,
             description="Verify BluOS service is advertised via mDNS",
-            command="avahi-browse -t _musc._tcp 2>/dev/null | grep -q 'Squeezebox' && echo OK || echo FAIL",
+            command=(
+                "avahi-browse -t _musc._tcp 2>/dev/null"
+                " | grep -q 'Squeezebox' && echo OK || echo FAIL"
+            ),
             expected_result="OK",
             timeout=15,
         ),
@@ -184,7 +193,10 @@ def define_playback_tests() -> list[TestCase]:
             name="audio_sample_rates",
             category=TestCategory.AUDIO_OUTPUT,
             description="Verify supported sample rates (44.1k, 48k, 96k)",
-            command="cat /proc/asound/card0/pcm0p/sub0/hw_params 2>/dev/null | grep -q 'rate' && echo OK || echo FAIL",
+            command=(
+                "cat /proc/asound/card0/pcm0p/sub0/hw_params 2>/dev/null"
+                " | grep -q 'rate' && echo OK || echo FAIL"
+            ),
             expected_result="OK",
             timeout=10,
         ),
@@ -211,7 +223,11 @@ def define_stress_tests() -> list[TestCase]:
             name="stress_service_switching",
             category=TestCategory.STRESS,
             description="Switch between LMS/AirPlay/BluOS 10 times rapidly",
-            command="for i in $(seq 1 10); do systemctl restart squeezeplay 2>/dev/null; done && echo OK",
+            command=(
+                "for i in $(seq 1 10); do"
+                " systemctl restart squeezeplay 2>/dev/null;"
+                " done && echo OK"
+            ),
             expected_result="OK",
             timeout=120,
         ),
@@ -219,7 +235,11 @@ def define_stress_tests() -> list[TestCase]:
             name="stress_memory_stability",
             category=TestCategory.STRESS,
             description="Monitor memory usage over 30 seconds for leaks",
-            command="MEM1=$(free -m | awk '/Mem:/{print $3}'); sleep 30; MEM2=$(free -m | awk '/Mem:/{print $3}'); [ $((MEM2-MEM1)) -lt 10 ] && echo OK || echo FAIL",
+            command=(
+                "MEM1=$(free -m | awk '/Mem:/{print $3}'); sleep 30;"
+                " MEM2=$(free -m | awk '/Mem:/{print $3}');"
+                " [ $((MEM2-MEM1)) -lt 10 ] && echo OK || echo FAIL"
+            ),
             expected_result="OK",
             timeout=60,
         ),
@@ -227,7 +247,10 @@ def define_stress_tests() -> list[TestCase]:
             name="stress_cpu_under_load",
             category=TestCategory.STRESS,
             description="Verify CPU usage stays below 80% during playback",
-            command="top -bn1 | awk '/Cpu/{print 100-$8}' | awk '{if($1<80) print \"OK\"; else print \"FAIL\"}'",
+            command=(
+                "top -bn1 | awk '/Cpu/{print 100-$8}'"
+                " | awk '{if($1<80) print \"OK\"; else print \"FAIL\"}'"
+            ),
             expected_result="OK",
             timeout=30,
         ),
@@ -235,7 +258,11 @@ def define_stress_tests() -> list[TestCase]:
             name="stress_concurrent_discovery",
             category=TestCategory.STRESS,
             description="Run mDNS, UPnP, and LMS discovery concurrently",
-            command="avahi-browse -at >/dev/null 2>&1 & ss -uln >/dev/null & pgrep squeezeplay >/dev/null && echo OK || echo FAIL",
+            command=(
+                "avahi-browse -at >/dev/null 2>&1 &"
+                " ss -uln >/dev/null &"
+                " pgrep squeezeplay >/dev/null && echo OK || echo FAIL"
+            ),
             expected_result="OK",
             timeout=30,
         ),

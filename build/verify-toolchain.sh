@@ -48,7 +48,7 @@ echo "[1/6] Sourcing toolchain environment..."
 ENV_SCRIPT="$PROJECT_ROOT/setup-cross-env.sh"
 if [ -f "$ENV_SCRIPT" ]; then
     # shellcheck disable=SC1090
-    source "$ENV_SCRIPT"
+    . "$ENV_SCRIPT"
     pass "Toolchain env script sourced"
 else
     # Try generating from Python
@@ -59,7 +59,7 @@ print(generate_env_script())
 " > "$ENV_SCRIPT" 2>/dev/null || true
         if [ -f "$ENV_SCRIPT" ]; then
             # shellcheck disable=SC1090
-            source "$ENV_SCRIPT"
+            . "$ENV_SCRIPT"
             pass "Toolchain env script generated and sourced"
         else
             fail "Toolchain env script" "Could not generate env script"
@@ -80,7 +80,7 @@ else
     if [ -z "${CC:-}" ]; then
         fail "Compile test program" "CC not set - toolchain not configured"
     else
-        if $CC ${CFLAGS:-} -o "$TEST_BINARY" "$TEST_SOURCE" 2>/tmp/tc_compile_err; then
+        if $CC "${CFLAGS:-}" -o "$TEST_BINARY" "$TEST_SOURCE" 2>/tmp/tc_compile_err; then
             pass "Compile test program"
         else
             fail "Compile test program" "Compilation failed: $(cat /tmp/tc_compile_err)"
@@ -120,9 +120,9 @@ if [ -f "$TEST_BINARY" ]; then
     if [ -n "$QEMU_CMD" ]; then
         QEMU_ARGS=""
         if [ -n "${SYSROOT:-}" ]; then
-            QEMU_ARGS="-L $SYSROOT"
+            QEMU_ARGS="-L ${SYSROOT}"
         fi
-        QEMU_OUTPUT=$($QEMU_CMD $QEMU_ARGS "$TEST_BINARY" 2>&1) || true
+        QEMU_OUTPUT=$($QEMU_CMD ${QEMU_ARGS} "$TEST_BINARY" 2>&1) || true
         if [ -n "$QEMU_OUTPUT" ]; then
             pass "QEMU execution"
         else
@@ -167,7 +167,7 @@ int main() {
 ALSAEOF
 
 if [ -n "${CC:-}" ]; then
-    if $CC ${CFLAGS:-} ${LDFLAGS:-} -o "$ALSA_BINARY" "$ALSA_SOURCE" -lasound 2>/tmp/tc_alsa_err; then
+    if $CC "${CFLAGS:-}" "${LDFLAGS:-}" -o "$ALSA_BINARY" "$ALSA_SOURCE" -lasound 2>/tmp/tc_alsa_err; then
         pass "Link against libasound"
     else
         fail "Link against libasound" "$(cat /tmp/tc_alsa_err)"

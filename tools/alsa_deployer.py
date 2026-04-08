@@ -15,10 +15,10 @@ from __future__ import annotations
 import math
 import re
 import struct
-import time
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from typing import List, Optional
 
+from tools.deployer import DeployResult
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -33,15 +33,6 @@ class ALSATestResult:
     sample_rate: int
     format: str
     output: str
-    error: Optional[str] = None
-
-
-@dataclass
-class DeployResult:
-    """Result of deploying an ALSA config file."""
-    success: bool
-    remote_path: str
-    backup_path: Optional[str] = None
     error: Optional[str] = None
 
 

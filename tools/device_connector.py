@@ -7,13 +7,13 @@ system introspection.
 
 from __future__ import annotations
 
+import os
 import re
 import socket
 import subprocess
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional, Tuple
-
 
 # ---------------------------------------------------------------------------
 # Dataclasses
@@ -25,9 +25,16 @@ class DeviceConfig:
     host: str
     port: int = 22
     user: str = "root"
-    password: str = "1234"
+    # The Squeezebox Touch default SSH password is "1234", but it should
+    # not be hardcoded in source.  Use the SQUEEZEBOX_SSH_PASSWORD env var
+    # as a fallback when no password is explicitly provided.
+    password: Optional[str] = None
     key_path: Optional[str] = None
     timeout: int = 10
+
+    def __post_init__(self) -> None:
+        if not self.password:
+            self.password = os.environ.get("SQUEEZEBOX_SSH_PASSWORD") or None
 
 
 @dataclass

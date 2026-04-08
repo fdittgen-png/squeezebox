@@ -7,28 +7,25 @@ to the target device over SSH, with backup, diff, rollback and dry-run support.
 from __future__ import annotations
 
 import difflib
+import re
+import shlex
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from tools.alsa_config import ALSADevice, generate_asoundrc, DEFAULT_DEVICES
+from tools.alsa_config import DEFAULT_DEVICES, generate_asoundrc
+from tools.device_connector import DeviceConfig
 from tools.flash_manager import generate_logrotate_config, generate_tmpfs_fstab
+
+# Backwards-compatible alias -- prefer DeviceConfig for new code.
+# Deprecated: SSHConfig is an alias for DeviceConfig and may be removed in a
+# future release.
+SSHConfig = DeviceConfig
 
 
 # ---------------------------------------------------------------------------
 # Data classes
 # ---------------------------------------------------------------------------
-
-@dataclass
-class SSHConfig:
-    """SSH connection parameters for the target device."""
-    host: str
-    port: int = 22
-    user: str = "root"
-    key_path: Optional[str] = None
-    password: Optional[str] = None
-    timeout: int = 10
-
 
 @dataclass
 class DeployResult:
@@ -136,7 +133,7 @@ def read_remote_file(config: SSHConfig, path: str) -> Optional[str]:
         File contents as a string, or None if the file does not exist or
         an error occurred.
     """
-    stdout, stderr, rc = run_ssh_command(config, f"cat {path}")
+    stdout, stderr, rc = run_ssh_command(config, f"cat {shlex.quote(path)}")
     if rc != 0:
         return None
     return stdout
@@ -174,7 +171,7 @@ def backup_config(config: SSHConfig, remote_path: str) -> str:
         The backup file path on the remote device.
     """
     backup_path = f"{remote_path}.bak"
-    run_ssh_command(config, f"cp {remote_path} {backup_path}")
+    run_ssh_command(config, f"cp {shlex.quote(remote_path)} {shlex.quote(backup_path)}")
     return backup_path
 
 
@@ -185,7 +182,7 @@ def rollback_config(config: SSHConfig, remote_path: str) -> bool:
         True if the rollback command succeeded.
     """
     backup_path = f"{remote_path}.bak"
-    _, _, rc = run_ssh_command(config, f"cp {backup_path} {remote_path}")
+    _, _, rc = run_ssh_command(config, f"cp {shlex.quote(backup_path)} {shlex.quote(remote_path)}")
     return rc == 0
 
 
@@ -224,7 +221,7 @@ def deploy_config(
 
         # Write new content — use heredoc via stdin to avoid shell quoting issues
         escaped = target.local_content.replace("'", "'\\''")
-        write_cmd = f"printf '%s' '{escaped}' > {target.remote_path}"
+        write_cmd = f"printf '%s' '{escaped}' > {shlex.quote(target.remote_path)}"
         _, stderr, rc = run_ssh_command(config, write_cmd)
         if rc != 0:
             return DeployResult(
@@ -237,7 +234,7 @@ def deploy_config(
 
         # Set permissions
         _, stderr, rc = run_ssh_command(
-            config, f"chmod {target.file_mode} {target.remote_path}"
+            config, f"chmod {target.file_mode} {shlex.quote(target.remote_path)}"
         )
         if rc != 0:
             return DeployResult(
@@ -250,9 +247,19 @@ def deploy_config(
 
         # Restart service
         if target.service_to_restart:
+            # Validate service name to prevent shell injection — only
+            # alphanumeric characters, hyphens, and underscores allowed.
+            if not re.match(r'^[a-zA-Z0-9_\-]+$', target.service_to_restart):
+                return DeployResult(
+                    remote_path=target.remote_path,
+                    success=False,
+                    backup_path=bak_path,
+                    diff=config_diff,
+                    error=f"Invalid service name: {target.service_to_restart!r}",
+                )
             _, stderr, rc = run_ssh_command(
                 config,
-                f"/etc/init.d/{target.service_to_restart} restart",
+                f"/etc/init.d/{shlex.quote(target.service_to_restart)} restart",
             )
             if rc != 0:
                 return DeployResult(

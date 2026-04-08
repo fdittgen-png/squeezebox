@@ -6,10 +6,9 @@ configs, estimates NAND flash lifetime, and produces wear monitoring scripts.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Dict, List, Optional
-
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -277,8 +276,10 @@ for mtd in /sys/class/ubi/ubi*; do
         [ -f "$mtd/mean_ec" ] && echo "  Mean erase count: $(cat $mtd/mean_ec)"
         [ -f "$mtd/bad_peb_count" ] && echo "  Bad PEB count: $(cat $mtd/bad_peb_count)"
         [ -f "$mtd/reserved_for_bad" ] && echo "  Reserved for bad: $(cat $mtd/reserved_for_bad)"
-        [ -f "$mtd/total_eraseblocks" ] && echo "  Total erase blocks: $(cat $mtd/total_eraseblocks)"
-        [ -f "$mtd/avail_eraseblocks" ] && echo "  Available erase blocks: $(cat $mtd/avail_eraseblocks)"
+        [ -f "$mtd/total_eraseblocks" ] && \
+            echo "  Total erase blocks: $(cat $mtd/total_eraseblocks)"
+        [ -f "$mtd/avail_eraseblocks" ] && \
+            echo "  Available erase blocks: $(cat $mtd/avail_eraseblocks)"
     fi
 done
 echo ""

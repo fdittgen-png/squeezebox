@@ -109,7 +109,7 @@ build_package() {
     setup_toolchain_env
 
     # Source the recipe (it defines build_<package> function)
-    source "${recipe}"
+    . "${recipe}"
 
     echo ""
     echo "Build complete: ${package}"

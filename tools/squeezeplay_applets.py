@@ -11,10 +11,9 @@ References:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from typing import Dict, List, Optional
-
 
 # ---------------------------------------------------------------------------
 # Applet type enum
@@ -128,12 +127,12 @@ def generate_lua_applet(config: AppletConfig, layout: ScreenLayout) -> str:
         '',
         f'function {class_name}:init()',
         f'    self.window = Window("text_list", "{config.name}")',
-        f'    self.window:setAllowScreensaver(false)',
-        f'    return self',
+        '    self.window:setAllowScreensaver(false)',
+        '    return self',
         'end',
         '',
         f'function {class_name}:show()',
-        f'    self.window:show()',
+        '    self.window:show()',
         'end',
         '',
         f'return {class_name}',
@@ -176,16 +175,16 @@ def generate_settings_applet(services: List[str]) -> str:
     for service in services:
         safe_name = service.replace("-", "_")
         lines.extend([
-            f'    menu:addItem({{',
+            '    menu:addItem({',
             f'        text = "{service}",',
-            f'        style = "item_choice",',
-            f'        check = Checkbox("checkbox",',
-            f'            function(_, checked)',
+            '        style = "item_choice",',
+            '        check = Checkbox("checkbox",',
+            '            function(_, checked)',
             f'                self:_toggleService("{safe_name}", checked)',
-            f'            end,',
+            '            end,',
             f'            self:getSettings()["{safe_name}_enabled"] or false',
-            f'        ),',
-            f'    }})',
+            '        ),',
+            '    })',
             '',
         ])
 
@@ -240,14 +239,14 @@ def generate_browser_applet(services: List[str]) -> str:
 
     for service in services:
         lines.extend([
-            f'    menu:addItem({{',
+            '    menu:addItem({',
             f'        text = "{service}",',
-            f'        sound = "WINDOWSHOW",',
-            f'        callback = function()',
+            '        sound = "WINDOWSHOW",',
+            '        callback = function()',
             f'            self:_browseService("{service}")',
-            f'        end,',
+            '        end,',
             f'        icon = Icon("icon_{service.lower()}.png"),',
-            f'    }})',
+            '    })',
             '',
         ])
 
@@ -306,15 +305,14 @@ def generate_applet_metadata(config: AppletConfig) -> str:
     Returns:
         Lua source code for the applet metadata file.
     """
-    class_name = config.lua_file.replace(".lua", "")
     lines = [
         f'-- Metadata for {config.name}',
         '',
         'return {{',
         f'    name = "{config.name}",',
-        f'    version = "1.0.0",',
-        f'    target_min_version = "7.8.0",',
-        f'    target_max_version = "8.99.99",',
+        '    version = "1.0.0",',
+        '    target_min_version = "7.8.0",',
+        '    target_max_version = "8.99.99",',
         f'    applet_type = "{config.applet_type.value}",',
         f'    lua_file = "{config.lua_file}",',
         f'    icon = "{config.icon}",',
@@ -358,7 +356,8 @@ def generate_applet_meta(config: AppletConfig) -> str:
         'end',
         '',
         'function meta:registerApplet()',
-        f'    jiveMain:addItem(self:menuItem("appletTitle", "settings", self:string("{title_key}")))',
+        f'    jiveMain:addItem(self:menuItem("appletTitle", '
+        f'"settings", self:string("{title_key}")))',
         'end',
         '',
         'return meta',
