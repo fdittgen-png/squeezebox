@@ -70,6 +70,7 @@ docs/               # Technical documentation
 
 ## Documentation
 
+- **[User Guide](docs/USER_GUIDE.md) — Complete guide to installing and using the firmware**
 - [Build Guide](docs/BUILD.md) — Building the firmware from source
 - [Installation Guide](docs/INSTALL.md) — Installing firmware on the Squeezebox Touch
 - [Service Configuration](docs/SERVICES.md) — Configuring AirPlay, BluOS, Snapcast, DLNA
