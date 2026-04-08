@@ -30,8 +30,8 @@ from enum import Enum
 from pathlib import Path
 from typing import List, Optional
 
-from tools.qemu_runner import QEMUConfig
 from tools.build.toolchain import DEFAULT_TOOLCHAIN, ToolchainConfig, get_env_vars
+from tools.qemu_runner import QEMUConfig
 
 # ===========================================================================
 # Build environment config & helpers (formerly in build_env.py)

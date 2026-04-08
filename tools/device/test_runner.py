@@ -15,9 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from tools.security.binary_blob_manager import KNOWN_BLOBS
 from tools.device.connector import DeviceConfig, DeviceConnection
 from tools.device.hardware_tester import DEFAULT_TESTS, ComponentTest
+from tools.security.binary_blob_manager import KNOWN_BLOBS
 from tools.testing.resource_profiler import SystemSnapshot, parse_meminfo
 
 # ---------------------------------------------------------------------------

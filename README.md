@@ -73,6 +73,7 @@ docs/               # Technical documentation
 - [Build Guide](docs/BUILD.md) — Building the firmware from source
 - [Installation Guide](docs/INSTALL.md) — Installing firmware on the Squeezebox Touch
 - [Service Configuration](docs/SERVICES.md) — Configuring AirPlay, BluOS, Snapcast, DLNA
+- [Configuration](docs/CONFIGURATION.md) — Environment variables and runtime settings
 - [Developer Guide](docs/DEVELOPMENT.md) — Development workflows and contributing
 - [RedBoot Bootloader](docs/REDBOOT.md) — Bootloader documentation and recovery
 - [Third-Party Licenses](docs/LICENSES.md) — License audit and compliance

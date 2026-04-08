@@ -24,3 +24,10 @@ jobs:
 
       - name: Ruff format check
         run: ruff format --check tools/
+
+      - name: Install mypy
+        run: pip install mypy
+
+      - name: Mypy type check
+        run: mypy tools/ --ignore-missing-imports --no-error-summary
+        continue-on-error: true

@@ -713,3 +713,395 @@ class TestBluOSHTTPHandler:
         handler.end_headers = MagicMock()
         handler.do_GET()
         handler.send_response.assert_called_with(404)
+
+    # -- do_GET path splitting (line 442) --
+
+    def test_do_get_with_query_string(self):
+        handler = self._make_handler_with_server(path="/Status", query="timeout=5")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_do_get_without_query_string(self):
+        handler = self._make_handler_with_server(path="/Status")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    # -- _send_xml_response (lines 488-494) --
+
+    def test_send_xml_response_content_type(self):
+        handler = self._make_handler_with_server()
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler._send_xml_response(b"<test/>", status_code=200, etag="abc")
+        # Verify content-type header
+        calls = handler.send_header.call_args_list
+        content_type_calls = [c for c in calls if c[0][0] == "Content-Type"]
+        assert any("text/xml" in str(c) for c in content_type_calls)
+
+    def test_send_xml_response_with_etag(self):
+        handler = self._make_handler_with_server()
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler._send_xml_response(b"<test/>", etag="my_etag")
+        calls = handler.send_header.call_args_list
+        etag_calls = [c for c in calls if c[0][0] == "ETag"]
+        assert len(etag_calls) == 1
+        assert etag_calls[0][0][1] == "my_etag"
+
+    def test_send_xml_response_without_etag(self):
+        handler = self._make_handler_with_server()
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler._send_xml_response(b"<test/>")
+        calls = handler.send_header.call_args_list
+        etag_calls = [c for c in calls if c[0][0] == "ETag"]
+        assert len(etag_calls) == 0
+
+    def test_send_xml_response_writes_body(self):
+        handler = self._make_handler_with_server()
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler._send_xml_response(b"<test/>")
+        handler.wfile.write.assert_called_once_with(b"<test/>")
+
+    # -- _get_status / _get_player_name / _get_mac_address / _get_current_etag --
+
+    def test_get_status_with_callback(self):
+        handler = self._make_handler_with_server()
+        result = handler._get_status()
+        assert result == {"state": "play", "volume": "50"}
+
+    def test_get_status_without_callback(self):
+        handler = self._make_handler_with_server()
+        handler.server.get_status = None
+        result = handler._get_status()
+        assert result == {}
+
+    def test_get_status_no_attribute(self):
+        handler = self._make_handler_with_server()
+        del handler.server.get_status
+        result = handler._get_status()
+        assert result == {}
+
+    def test_get_player_name(self):
+        handler = self._make_handler_with_server()
+        assert handler._get_player_name() == "TestPlayer"
+
+    def test_get_player_name_default(self):
+        handler = self._make_handler_with_server()
+        del handler.server.player_name
+        assert handler._get_player_name() == "Squeezebox Touch"
+
+    def test_get_mac_address(self):
+        handler = self._make_handler_with_server()
+        assert handler._get_mac_address() == "AA:BB:CC:DD:EE:FF"
+
+    def test_get_mac_address_default(self):
+        handler = self._make_handler_with_server()
+        del handler.server.mac_address
+        assert handler._get_mac_address() == "00:00:00:00:00:00"
+
+    def test_get_current_etag(self):
+        handler = self._make_handler_with_server()
+        assert handler._get_current_etag() == "test_etag"
+
+    def test_get_current_etag_default(self):
+        handler = self._make_handler_with_server()
+        del handler.server.current_etag
+        result = handler._get_current_etag()
+        # Falls back to str(int(time.time())), should be a numeric string
+        assert result.isdigit()
+
+    # -- _handle_status (lines 530-544) --
+
+    def test_handle_status_no_longpoll(self):
+        handler = self._make_handler_with_server(path="/Status")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+        # Body should be XML with status tag
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "status"
+
+    def test_handle_status_longpoll_etag_matches_with_condition(self):
+        """Long-poll: etag matches current, condition is set => waits then responds."""
+        import threading
+        handler = self._make_handler_with_server(path="/Status", query="timeout=1&etag=test_etag")
+        handler.server.status_condition = threading.Condition()
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_handle_status_longpoll_etag_mismatch(self):
+        """Long-poll: etag doesn't match current => responds immediately."""
+        handler = self._make_handler_with_server(path="/Status", query="timeout=30&etag=different_etag")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    def test_handle_status_longpoll_no_condition(self):
+        """Long-poll: condition is None => responds without waiting."""
+        handler = self._make_handler_with_server(path="/Status", query="timeout=5&etag=test_etag")
+        handler.server.status_condition = None
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+
+    # -- All _handle_* action endpoints (lines 547-612) --
+
+    def test_handle_play(self):
+        handler = self._make_handler_with_server(path="/Play")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        handler.send_response.assert_called_with(200)
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "state"
+        assert root.text == "play"
+
+    def test_handle_pause(self):
+        handler = self._make_handler_with_server(path="/Pause")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "pause"
+
+    def test_handle_stop(self):
+        handler = self._make_handler_with_server(path="/Stop")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "stop"
+
+    def test_handle_skip(self):
+        handler = self._make_handler_with_server(path="/Skip")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "play"
+
+    def test_handle_back(self):
+        handler = self._make_handler_with_server(path="/Back")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "play"
+
+    def test_handle_volume_with_level(self):
+        handler = self._make_handler_with_server(path="/Volume", query="level=75")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "volume"
+        assert root.text == "75"
+
+    def test_handle_volume_with_mute(self):
+        handler = self._make_handler_with_server(path="/Volume", query="mute=1")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.get("mute") == "1"
+
+    def test_handle_volume_defaults_from_status(self):
+        handler = self._make_handler_with_server(path="/Volume")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "50"
+        assert root.get("mute") == "0"
+
+    def test_handle_shuffle_with_state(self):
+        handler = self._make_handler_with_server(path="/Shuffle", query="state=1")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "1"
+
+    def test_handle_shuffle_default_state(self):
+        handler = self._make_handler_with_server(path="/Shuffle")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "0"
+
+    def test_handle_repeat_with_state(self):
+        handler = self._make_handler_with_server(path="/Repeat", query="state=2")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "2"
+
+    def test_handle_repeat_default_state(self):
+        handler = self._make_handler_with_server(path="/Repeat")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.text == "0"
+
+    def test_handle_playlist(self):
+        handler = self._make_handler_with_server(path="/Playlist")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "playlist"
+
+    def test_handle_browse(self):
+        handler = self._make_handler_with_server(path="/Browse", query="service=Spotify")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "browse"
+        assert root.get("service") == "Spotify"
+
+    def test_handle_browse_no_service(self):
+        handler = self._make_handler_with_server(path="/Browse")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "browse"
+
+    def test_handle_sync_status(self):
+        handler = self._make_handler_with_server(path="/SyncStatus")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "SyncStatus"
+        assert root.find("name").text == "TestPlayer"
+        assert root.find("mac").text == "AA:BB:CC:DD:EE:FF"
+
+    def test_handle_info(self):
+        handler = self._make_handler_with_server(path="/Info")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "info"
+        assert root.find("name").text == "TestPlayer"
+        assert root.find("mac").text == "AA:BB:CC:DD:EE:FF"
+
+    def test_handle_name(self):
+        handler = self._make_handler_with_server(path="/Name")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        body = handler.wfile.write.call_args[0][0]
+        root = _parse_xml(body)
+        assert root.tag == "name"
+        assert root.text == "TestPlayer"
+
+    # -- _notify_command (lines 616-618) --
+
+    def test_notify_command_with_callback(self):
+        handler = self._make_handler_with_server(path="/Play")
+        cb = MagicMock()
+        handler.server.on_command = cb
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()
+        cb.assert_called_once()
+        assert cb.call_args[0][0] == "play"
+
+    def test_notify_command_without_callback(self):
+        handler = self._make_handler_with_server(path="/Play")
+        handler.server.on_command = None
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()  # should not raise
+
+    def test_notify_command_no_attribute(self):
+        handler = self._make_handler_with_server(path="/Pause")
+        del handler.server.on_command
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler.do_GET()  # should not raise
+
+
+# ---------------------------------------------------------------------------
+# BluOSHTTPServer start with real HTTPServer (line 691)
+# ---------------------------------------------------------------------------
+
+class TestBluOSHTTPServerRealStart:
+
+    def test_start_without_factory_uses_httpserver(self):
+        """Line 691: start() without server_factory creates a real HTTPServer."""
+        server = BluOSHTTPServer(host="127.0.0.1", port=0)
+        # Patch HTTPServer to avoid binding
+        with patch("tools.bluos_api.HTTPServer") as mock_cls:
+            mock_instance = MagicMock()
+            mock_cls.return_value = mock_instance
+            server.start()
+            mock_cls.assert_called_once_with(("127.0.0.1", 0), BluOSHTTPHandler)
+            assert server.is_running
+            server.stop()

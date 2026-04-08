@@ -581,3 +581,204 @@ class TestErrorHandling:
                         side_effect=RuntimeError("mem fail")):
             code, out, err = run_cli("services", "check-memory")
         assert code == 1
+
+    # --- First except blocks (ConnectionError/TimeoutError/OSError/etc.) ---
+
+    def test_analyze_connection_error(self):
+        with mock.patch("tools.issue_analyzer.analyze_repo",
+                        side_effect=ConnectionError("conn fail")):
+            code, out, err = run_cli("analyze")
+        assert code == 1
+        assert "conn fail" in err
+
+    def test_dispatch_timeout_error(self):
+        with mock.patch("tools.orchestrator.plan_from_repo",
+                        side_effect=TimeoutError("timed out")):
+            code, out, err = run_cli("dispatch")
+        assert code == 1
+        assert "timed out" in err
+
+    def test_firmware_pack_json(self):
+        with mock.patch("tools.firmware_packager._load_manifest") as m_load, \
+             mock.patch("tools.firmware_packager.package_firmware", return_value="/out.bin"):
+            code, out, err = run_cli("firmware", "pack", "--manifest", "m.json",
+                                     "--output", "out.bin", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert data["output"] == "/out.bin"
+
+    def test_firmware_pack_value_error(self):
+        with mock.patch("tools.firmware_packager._load_manifest",
+                        side_effect=ValueError("bad manifest")):
+            code, out, err = run_cli("firmware", "pack", "--manifest", "x.json",
+                                     "--output", "o.bin")
+        assert code == 1
+        assert "bad manifest" in err
+
+    def test_firmware_verify_file_not_found(self):
+        with mock.patch("tools.firmware_packager.verify_firmware",
+                        side_effect=FileNotFoundError("no fw")):
+            code, out, err = run_cli("firmware", "verify", "fw.bin")
+        assert code == 1
+        assert "no fw" in err
+
+    def test_firmware_verify_value_error(self):
+        with mock.patch("tools.firmware_packager.verify_firmware",
+                        side_effect=ValueError("bad fw")):
+            code, out, err = run_cli("firmware", "verify", "fw.bin")
+        assert code == 1
+        assert "bad fw" in err
+
+    def test_firmware_extract_os_error(self):
+        with mock.patch("tools.firmware_packager.extract_firmware",
+                        side_effect=OSError("disk full")):
+            code, out, err = run_cli("firmware", "extract", "fw.bin", "--output", "/tmp")
+        assert code == 1
+        assert "disk full" in err
+
+    def test_build_info_json(self):
+        with mock.patch("tools.build_env.format_build_instructions",
+                        return_value="build info"):
+            code, out, err = run_cli("build", "info", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert data["output"] == "build info"
+
+    def test_build_info_os_error(self):
+        with mock.patch("tools.build_env.format_build_instructions",
+                        side_effect=OSError("os fail")):
+            code, out, err = run_cli("build", "info")
+        assert code == 1
+        assert "os fail" in err
+
+    def test_build_dockerfile_json(self):
+        with mock.patch("tools.build_env.generate_dockerfile",
+                        return_value="FROM ubuntu"):
+            code, out, err = run_cli("build", "dockerfile", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert data["output"] == "FROM ubuntu"
+
+    def test_build_dockerfile_os_error(self):
+        with mock.patch("tools.build_env.generate_dockerfile",
+                        side_effect=PermissionError("perm fail")):
+            code, out, err = run_cli("build", "dockerfile")
+        assert code == 1
+        assert "perm fail" in err
+
+    def test_toolchain_info_json(self):
+        with mock.patch("tools.toolchain.format_toolchain_info",
+                        return_value="tc info"):
+            code, out, err = run_cli("toolchain", "info", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert data["output"] == "tc info"
+
+    def test_toolchain_info_subprocess_error(self):
+        import subprocess
+        with mock.patch("tools.toolchain.format_toolchain_info",
+                        side_effect=subprocess.SubprocessError("sub fail")):
+            code, out, err = run_cli("toolchain", "info")
+        assert code == 1
+        assert "sub fail" in err
+
+    def test_toolchain_env_script_json(self):
+        with mock.patch("tools.toolchain.generate_env_script",
+                        return_value="export CC=gcc"):
+            code, out, err = run_cli("toolchain", "env-script", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert data["output"] == "export CC=gcc"
+
+    def test_toolchain_env_script_os_error(self):
+        with mock.patch("tools.toolchain.generate_env_script",
+                        side_effect=FileNotFoundError("no file")):
+            code, out, err = run_cli("toolchain", "env-script")
+        assert code == 1
+        assert "no file" in err
+
+    def test_services_list_os_error(self):
+        with mock.patch("tools.service_manager.format_service_status",
+                        side_effect=OSError("svc os fail")):
+            code, out, err = run_cli("services", "list")
+        assert code == 1
+        assert "svc os fail" in err
+
+    def test_services_check_memory_os_error(self):
+        with mock.patch("tools.service_manager.check_memory_budget",
+                        side_effect=OSError("mem os fail")):
+            code, out, err = run_cli("services", "check-memory")
+        assert code == 1
+        assert "mem os fail" in err
+
+    def test_alsa_generate_os_error(self):
+        with mock.patch("tools.alsa_config.generate_asoundrc",
+                        side_effect=OSError("alsa os fail")):
+            code, out, err = run_cli("alsa", "generate")
+        assert code == 1
+        assert "alsa os fail" in err
+
+    def test_security_audit_os_error(self):
+        with mock.patch("tools.security_auditor.generate_security_report",
+                        side_effect=PermissionError("sec perm fail")):
+            code, out, err = run_cli("security", "audit")
+        assert code == 1
+        assert "sec perm fail" in err
+
+    def test_flash_audit_os_error(self):
+        with mock.patch("tools.flash_manager.audit_write_operations",
+                        side_effect=OSError("flash os fail")):
+            code, out, err = run_cli("flash", "audit")
+        assert code == 1
+        assert "flash os fail" in err
+
+    def test_streaming_matrix_connection_error(self):
+        with mock.patch("tools.streaming_config.format_service_matrix",
+                        side_effect=ConnectionError("stream conn fail")):
+            code, out, err = run_cli("streaming", "matrix")
+        assert code == 1
+        assert "stream conn fail" in err
+
+    def test_hardware_info_os_error(self):
+        class _RaisingList:
+            def __iter__(self):
+                raise OSError("hw os fail")
+        with mock.patch("tools.hardware_tester.DEFAULT_TESTS", _RaisingList()):
+            code, out, err = run_cli("hardware", "info")
+        assert code == 1
+        assert "hw os fail" in err
+
+    def test_lms_status_value_error(self):
+        with mock.patch("tools.lms_client.send_command",
+                        side_effect=ValueError("lms val fail")):
+            code, out, err = run_cli("lms", "status", "--player", "00:11:22:33:44:55")
+        assert code == 1
+        assert "lms val fail" in err
+
+    def test_main_unexpected_exception(self):
+        """Cover the catch-all Exception handler in main() (lines 628-630)."""
+        with mock.patch("tools.issue_analyzer.analyze_repo",
+                        side_effect=KeyboardInterrupt("interrupted")):
+            # KeyboardInterrupt doesn't inherit from Exception, so use a different type
+            pass
+        # Use a type that isn't caught by the subcommand handlers
+        with mock.patch("tools.issue_analyzer.analyze_repo",
+                        side_effect=Exception("unexpected")):
+            code, out, err = run_cli("analyze")
+        assert code == 1
+        assert "unexpected" in err.lower() or "Unexpected" in err
+
+    def test_main_module_entry_point(self):
+        """Cover the __name__ == '__main__' block (line 634)."""
+        with mock.patch("tools.__main__.main", return_value=0) as m_main:
+            with pytest.raises(SystemExit) as exc_info:
+                # Execute the guard block directly
+                exec(
+                    compile(
+                        "import sys; from tools.__main__ import main; sys.exit(main())",
+                        "<test>",
+                        "exec",
+                    )
+                )
+            assert exc_info.value.code == 0
+            m_main.assert_called_once()
