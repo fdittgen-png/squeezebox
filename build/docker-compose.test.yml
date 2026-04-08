@@ -1,0 +1,36 @@
+# Docker Compose for LMS integration testing.
+#
+# Usage:
+#   docker compose -f build/docker-compose.test.yml up -d
+#   python -m pytest tests/integration -v -m integration
+#   docker compose -f build/docker-compose.test.yml down
+#
+# Health check waits for the LMS web interface to be ready before
+# tests can connect via the CLI port (9090).
+
+services:
+  lms:
+    image: lmscommunity/lyrionmusicserver:latest
+    container_name: lms-integration-test
+    ports:
+      - "9000:9000"        # Web interface
+      - "9090:9090"        # CLI protocol
+      - "3483:3483"        # Slim discovery (TCP)
+      - "3483:3483/udp"    # Slim discovery (UDP)
+    volumes:
+      - lms-test-config:/config
+      - lms-test-playlists:/playlists
+    environment:
+      - TZ=UTC
+      - PUID=1000
+      - PGID=1000
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+volumes:
+  lms-test-config:
+  lms-test-playlists:
