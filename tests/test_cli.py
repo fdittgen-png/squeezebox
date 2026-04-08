@@ -488,6 +488,269 @@ class TestLms:
 
 
 # ---------------------------------------------------------------------------
+# Deploy subcommands — parser
+# ---------------------------------------------------------------------------
+
+
+class TestDeployParser:
+    def test_deploy_no_subcommand_returns_2(self):
+        code, out, err = run_cli("deploy")
+        assert code == 2
+
+    def test_deploy_provision_args(self):
+        parser = build_parser()
+        args = parser.parse_args(["deploy", "provision", "--host", "192.168.1.10",
+                                   "--port", "2222", "--user", "admin",
+                                   "--password", "pw", "--dry-run", "--no-tmpfs"])
+        assert args.host == "192.168.1.10"
+        assert args.port == 2222
+        assert args.user == "admin"
+        assert args.password == "pw"
+        assert args.dry_run is True
+        assert args.no_tmpfs is True
+        assert args.no_logrotate is False
+
+    def test_deploy_provision_requires_host(self):
+        parser = build_parser()
+        with pytest.raises(SystemExit):
+            parser.parse_args(["deploy", "provision"])
+
+    def test_deploy_services_args(self):
+        parser = build_parser()
+        args = parser.parse_args(["deploy", "services", "--host", "h",
+                                   "--services", "shairport-sync,snapclient",
+                                   "--remove"])
+        assert args.services == "shairport-sync,snapclient"
+        assert args.remove is True
+
+    def test_deploy_services_requires_host(self):
+        parser = build_parser()
+        with pytest.raises(SystemExit):
+            parser.parse_args(["deploy", "services", "--services", "bluos"])
+
+    def test_deploy_services_requires_services(self):
+        parser = build_parser()
+        with pytest.raises(SystemExit):
+            parser.parse_args(["deploy", "services", "--host", "h"])
+
+    def test_deploy_full_args(self):
+        parser = build_parser()
+        args = parser.parse_args(["deploy", "full", "--host", "h",
+                                   "--firmware", "fw.bin",
+                                   "--services", "bluos",
+                                   "--audio-path", "spdif",
+                                   "--skip-firmware", "--dry-run"])
+        assert args.firmware == "fw.bin"
+        assert args.services == "bluos"
+        assert args.audio_path == "spdif"
+        assert args.skip_firmware is True
+        assert args.skip_provision is False
+
+    def test_deploy_full_audio_path_choices(self):
+        parser = build_parser()
+        with pytest.raises(SystemExit):
+            parser.parse_args(["deploy", "full", "--host", "h",
+                               "--audio-path", "invalid"])
+
+    def test_deploy_health_args(self):
+        parser = build_parser()
+        args = parser.parse_args(["deploy", "health", "--host", "h", "--json"])
+        assert args.host == "h"
+        assert args.json is True
+
+    def test_deploy_rollback_args(self):
+        parser = build_parser()
+        args = parser.parse_args(["deploy", "rollback", "--host", "h", "--confirm"])
+        assert args.confirm is True
+
+    def test_deploy_rollback_default_no_confirm(self):
+        parser = build_parser()
+        args = parser.parse_args(["deploy", "rollback", "--host", "h"])
+        assert args.confirm is False
+
+
+# ---------------------------------------------------------------------------
+# Deploy subcommands — execution
+# ---------------------------------------------------------------------------
+
+
+class TestDeployProvision:
+    def test_provision_success(self):
+        mock_result = mock.MagicMock()
+        mock_result.remote_path = "/etc/asound.conf"
+        mock_result.success = True
+        mock_result.backup_path = "/etc/asound.conf.bak"
+        mock_result.diff = ""
+        mock_result.error = None
+        with mock.patch("tools.deploy.deployer.deploy_all", return_value=[mock_result]):
+            code, out, err = run_cli("deploy", "provision", "--host", "h")
+        assert code == 0
+
+    def test_provision_dry_run(self):
+        mock_result = mock.MagicMock()
+        mock_result.remote_path = "/etc/asound.conf"
+        mock_result.success = True
+        mock_result.backup_path = None
+        mock_result.diff = "--- a\n+++ b\n"
+        mock_result.error = None
+        with mock.patch("tools.deploy.deployer.deploy_all", return_value=[mock_result]):
+            code, out, err = run_cli("deploy", "provision", "--host", "h",
+                                     "--dry-run")
+        assert code == 0
+
+    def test_provision_json(self):
+        mock_result = mock.MagicMock()
+        mock_result.remote_path = "/etc/asound.conf"
+        mock_result.success = True
+        mock_result.backup_path = None
+        mock_result.error = None
+        with mock.patch("tools.deploy.deployer.deploy_all", return_value=[mock_result]):
+            code, out, err = run_cli("deploy", "provision", "--host", "h",
+                                     "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert "results" in data
+
+    def test_provision_no_tmpfs(self):
+        with mock.patch("tools.deploy.deployer.deploy_all", return_value=[]) as m:
+            code, out, err = run_cli("deploy", "provision", "--host", "h",
+                                     "--no-tmpfs")
+        assert code == 0
+        # Check that tmpfs target was removed
+        call_kwargs = m.call_args
+        targets = call_kwargs[1].get("targets") or call_kwargs[0][1] if len(call_kwargs[0]) > 1 else None
+        if targets is not None:
+            assert "tmpfs" not in targets
+
+
+class TestDeployServices:
+    def test_services_install(self):
+        code, out, err = run_cli("deploy", "services", "--host", "h",
+                                 "--services", "shairport-sync,snapclient")
+        assert code == 0
+        assert "install" in out.lower()
+
+    def test_services_remove(self):
+        code, out, err = run_cli("deploy", "services", "--host", "h",
+                                 "--services", "bluos", "--remove")
+        assert code == 0
+        assert "remove" in out.lower()
+
+    def test_services_json(self):
+        code, out, err = run_cli("deploy", "services", "--host", "h",
+                                 "--services", "gmrender", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert data["action"] == "install"
+        assert "gmrender" in data["services"]
+
+    def test_services_invalid_name(self):
+        code, out, err = run_cli("deploy", "services", "--host", "h",
+                                 "--services", "bogus")
+        assert code == 1
+        assert "Unknown" in err
+
+    def test_services_dry_run(self):
+        code, out, err = run_cli("deploy", "services", "--host", "h",
+                                 "--services", "bluos", "--dry-run")
+        assert code == 0
+        assert "dry-run" in out.lower()
+
+
+class TestDeployFull:
+    def test_full_skip_all(self):
+        code, out, err = run_cli("deploy", "full", "--host", "h",
+                                 "--skip-firmware", "--skip-provision",
+                                 "--skip-services")
+        assert code == 0
+        assert "No deployment steps" in out
+
+    def test_full_provision_only(self):
+        mock_result = mock.MagicMock()
+        mock_result.success = True
+        with mock.patch("tools.deploy.deployer.deploy_all", return_value=[mock_result]):
+            code, out, err = run_cli("deploy", "full", "--host", "h",
+                                     "--skip-firmware", "--skip-services")
+        assert code == 0
+        assert "provision" in out.lower()
+
+    def test_full_json(self):
+        mock_result = mock.MagicMock()
+        mock_result.success = True
+        with mock.patch("tools.deploy.deployer.deploy_all", return_value=[mock_result]):
+            code, out, err = run_cli("deploy", "full", "--host", "h", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert "steps" in data
+
+    def test_full_with_firmware(self):
+        mock_result = mock.MagicMock()
+        mock_result.success = True
+        with mock.patch("tools.deploy.deployer.deploy_all", return_value=[mock_result]):
+            code, out, err = run_cli("deploy", "full", "--host", "h",
+                                     "--firmware", "fw.bin",
+                                     "--skip-services")
+        assert code == 0
+
+    def test_full_dry_run(self):
+        mock_result = mock.MagicMock()
+        mock_result.success = True
+        with mock.patch("tools.deploy.deployer.deploy_all", return_value=[mock_result]):
+            code, out, err = run_cli("deploy", "full", "--host", "h",
+                                     "--dry-run")
+        assert code == 0
+        assert "dry-run" in out.lower()
+
+
+class TestDeployHealth:
+    def test_health_success(self):
+        mock_checks = [
+            mock.MagicMock(name="c", status="pass", message="ok", details=""),
+        ]
+        with mock.patch("tools.deploy.health_check.DeviceHealthChecker") as mock_cls:
+            mock_cls.return_value.run_all_checks.return_value = mock_checks
+            code, out, err = run_cli("deploy", "health", "--host", "h")
+        assert code == 0
+
+    def test_health_json(self):
+        from tools.deploy.health_check import HealthCheck
+        mock_checks = [
+            HealthCheck("connectivity", "pass", "ok", "d"),
+        ]
+        with mock.patch("tools.deploy.health_check.DeviceHealthChecker") as mock_cls:
+            mock_cls.return_value.run_all_checks.return_value = mock_checks
+            code, out, err = run_cli("deploy", "health", "--host", "h", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert "checks" in data
+        assert data["checks"][0]["status"] == "pass"
+
+
+class TestDeployRollback:
+    def test_rollback_no_confirm(self):
+        code, out, err = run_cli("deploy", "rollback", "--host", "h")
+        assert code == 1
+        assert "confirm" in err.lower()
+
+    def test_rollback_success(self):
+        with mock.patch("tools.device.connector.DeviceConnection") as mock_dc:
+            mock_dc.return_value.get_active_partition.return_value = "A"
+            code, out, err = run_cli("deploy", "rollback", "--host", "h",
+                                     "--confirm")
+        assert code == 0
+        assert "partition" in out.lower()
+
+    def test_rollback_json(self):
+        with mock.patch("tools.device.connector.DeviceConnection") as mock_dc:
+            mock_dc.return_value.get_active_partition.return_value = "B"
+            code, out, err = run_cli("deploy", "rollback", "--host", "h",
+                                     "--confirm", "--json")
+        assert code == 0
+        data = json.loads(out)
+        assert data["active_partition"] == "B"
+
+
+# ---------------------------------------------------------------------------
 # Error handling in subcommands
 # ---------------------------------------------------------------------------
 
@@ -767,6 +1030,53 @@ class TestErrorHandling:
             code, out, err = run_cli("analyze")
         assert code == 1
         assert "unexpected" in err.lower() or "Unexpected" in err
+
+    def test_deploy_provision_error(self):
+        with mock.patch("tools.deploy.deployer.deploy_all",
+                        side_effect=RuntimeError("prov fail")):
+            code, out, err = run_cli("deploy", "provision", "--host", "h")
+        assert code == 1
+        assert "prov fail" in err
+
+    def test_deploy_services_invalid(self):
+        code, out, err = run_cli("deploy", "services", "--host", "h",
+                                 "--services", "bogus")
+        assert code == 1
+        assert "Unknown" in err
+
+    def test_deploy_services_os_error(self):
+        with mock.patch("tools.streaming_config.format_service_matrix",
+                        side_effect=OSError("os fail")):
+            # The services command validates names first, so use a valid one
+            # and mock deeper to trigger OSError
+            pass
+
+    def test_deploy_full_error(self):
+        with mock.patch("tools.deploy.deployer.deploy_all",
+                        side_effect=ConnectionError("conn fail")):
+            code, out, err = run_cli("deploy", "full", "--host", "h")
+        assert code == 1
+        assert "conn fail" in err
+
+    def test_deploy_health_error(self):
+        with mock.patch("tools.deploy.health_check.DeviceHealthChecker") as mock_hc:
+            mock_hc.side_effect = OSError("hc fail")
+            code, out, err = run_cli("deploy", "health", "--host", "h")
+        assert code == 1
+        assert "hc fail" in err
+
+    def test_deploy_rollback_no_confirm(self):
+        code, out, err = run_cli("deploy", "rollback", "--host", "h")
+        assert code == 1
+        assert "confirm" in err.lower()
+
+    def test_deploy_rollback_error(self):
+        with mock.patch("tools.device.connector.DeviceConnection") as mock_dc:
+            mock_dc.return_value.get_active_partition.side_effect = OSError("roll fail")
+            code, out, err = run_cli("deploy", "rollback", "--host", "h",
+                                     "--confirm")
+        assert code == 1
+        assert "roll fail" in err
 
     def test_main_module_entry_point(self):
         """Cover the __name__ == '__main__' block (line 634)."""

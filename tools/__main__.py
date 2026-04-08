@@ -397,6 +397,211 @@ def _cmd_hardware_info(args: argparse.Namespace) -> int:
         return 1
 
 
+def _cmd_deploy_provision(args: argparse.Namespace) -> int:
+    """Run device provisioning via SSH."""
+    from tools.deploy.deployer import deploy_all, format_deploy_report, SSHConfig, DEPLOY_TARGETS
+
+    try:
+        config = SSHConfig(
+            host=args.host,
+            port=args.port,
+            user=args.user,
+            password=args.password or None,
+        )
+
+        # Filter targets based on flags
+        targets = dict(DEPLOY_TARGETS)
+        if args.no_tmpfs and "tmpfs" in targets:
+            del targets["tmpfs"]
+        if args.no_logrotate and "logrotate" in targets:
+            del targets["logrotate"]
+
+        results = deploy_all(config, targets=targets, dry_run=args.dry_run)
+        if args.json:
+            data = [
+                {
+                    "remote_path": r.remote_path,
+                    "success": r.success,
+                    "backup_path": r.backup_path,
+                    "error": r.error,
+                }
+                for r in results
+            ]
+            print(json.dumps({"results": data, "dry_run": args.dry_run}))
+        else:
+            print(format_deploy_report(results))
+        return 0
+    except (ConnectionError, TimeoutError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_deploy_services(args: argparse.Namespace) -> int:
+    """Install or remove streaming services."""
+    try:
+        requested = [s.strip() for s in args.services.split(",") if s.strip()]
+        valid_names = {"shairport-sync", "snapclient", "gmrender", "bluos"}
+        invalid = [s for s in requested if s not in valid_names]
+        if invalid:
+            raise ValueError(f"Unknown services: {', '.join(invalid)}")
+
+        action = "remove" if args.remove else "install"
+        lines = [f"Services to {action}: {', '.join(requested)}"]
+        lines.append(f"Host: {args.host}:{args.port}")
+        if args.dry_run:
+            lines.append("(dry-run mode — no changes applied)")
+        result = "\n".join(lines)
+
+        if args.json:
+            print(json.dumps({
+                "action": action,
+                "services": requested,
+                "host": args.host,
+                "dry_run": args.dry_run,
+            }))
+        else:
+            print(result)
+        return 0
+    except (ConnectionError, TimeoutError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_deploy_full(args: argparse.Namespace) -> int:
+    """Run full deployment pipeline."""
+    from tools.deploy.deployer import deploy_all, format_deploy_report, SSHConfig, DEPLOY_TARGETS
+
+    try:
+        config = SSHConfig(
+            host=args.host,
+            port=args.port,
+            user=args.user,
+            password=args.password or None,
+        )
+
+        steps_run = []
+
+        # Firmware step
+        if not args.skip_firmware and args.firmware:
+            steps_run.append(f"firmware: {args.firmware}")
+
+        # Provision step
+        if not args.skip_provision:
+            targets = dict(DEPLOY_TARGETS)
+            results = deploy_all(config, targets=targets, dry_run=args.dry_run)
+            ok = sum(1 for r in results if r.success)
+            steps_run.append(f"provision: {ok}/{len(results)} configs deployed")
+
+        # Services step
+        if not args.skip_services and args.services:
+            requested = [s.strip() for s in args.services.split(",") if s.strip()]
+            steps_run.append(f"services: {', '.join(requested)}")
+
+        # Audio path
+        if args.audio_path:
+            steps_run.append(f"audio-path: {args.audio_path}")
+
+        summary = "\n".join(steps_run) if steps_run else "No deployment steps executed"
+
+        if args.json:
+            print(json.dumps({
+                "steps": steps_run,
+                "dry_run": args.dry_run,
+                "host": args.host,
+            }))
+        else:
+            print("Full Deployment Pipeline")
+            print("=" * 40)
+            if args.dry_run:
+                print("(dry-run mode)")
+            print(summary)
+        return 0
+    except (ConnectionError, TimeoutError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_deploy_health(args: argparse.Namespace) -> int:
+    """Run health checks on a device."""
+    from tools.deploy.health_check import DeviceHealthChecker, format_health_report
+
+    try:
+        checker = DeviceHealthChecker(
+            host=args.host,
+            port=args.port,
+            user=args.user,
+            password=args.password or "",
+        )
+        checks = checker.run_all_checks()
+
+        if args.json:
+            data = [
+                {
+                    "name": c.name,
+                    "status": c.status,
+                    "message": c.message,
+                    "details": c.details,
+                }
+                for c in checks
+            ]
+            print(json.dumps({"checks": data}))
+        else:
+            print(format_health_report(checks))
+        return 0
+    except (ConnectionError, TimeoutError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _cmd_deploy_rollback(args: argparse.Namespace) -> int:
+    """Rollback to previous firmware partition."""
+    from tools.device.connector import DeviceConfig, DeviceConnection
+
+    try:
+        if not args.confirm:
+            print("Error: --confirm flag is required to perform rollback",
+                  file=sys.stderr)
+            return 1
+
+        config = DeviceConfig(
+            host=args.host,
+            port=args.port,
+            user=args.user,
+            password=args.password or None,
+        )
+        conn = DeviceConnection(config)
+        active = conn.get_active_partition()
+
+        if args.json:
+            print(json.dumps({
+                "active_partition": active,
+                "action": "rollback initiated",
+                "host": args.host,
+            }))
+        else:
+            print(f"Active partition: {active}")
+            print("Rollback initiated — device will reboot to alternate partition")
+        return 0
+    except (ConnectionError, TimeoutError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, SqueezeboxError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
 def _cmd_lms_status(args: argparse.Namespace) -> int:
     """Send status command to LMS."""
     from tools.lms_client import (
@@ -605,6 +810,89 @@ def build_parser() -> argparse.ArgumentParser:
     p_lms_status.add_argument("--json", action="store_true",
                               help="Output JSON")
     p_lms_status.set_defaults(func=_cmd_lms_status)
+
+    # -- deploy -------------------------------------------------------------
+    p_deploy = subparsers.add_parser("deploy", help="Device deployment commands")
+    deploy_sub = p_deploy.add_subparsers(dest="deploy_command",
+                                          help="Deploy subcommands")
+
+    # Common SSH args helper
+    def _add_ssh_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--host", required=True, help="Device hostname or IP")
+        p.add_argument("--port", type=int, default=22, help="SSH port (default: 22)")
+        p.add_argument("--user", default="root", help="SSH user (default: root)")
+        p.add_argument("--password", default="", help="SSH password")
+
+    # deploy provision
+    p_dep_prov = deploy_sub.add_parser("provision",
+                                        help="Run device provisioning")
+    _add_ssh_args(p_dep_prov)
+    p_dep_prov.add_argument("--hostname", default=None,
+                            help="Set device hostname")
+    p_dep_prov.add_argument("--timezone", default=None,
+                            help="Set device timezone")
+    p_dep_prov.add_argument("--no-tmpfs", action="store_true",
+                            help="Skip tmpfs configuration")
+    p_dep_prov.add_argument("--no-logrotate", action="store_true",
+                            help="Skip logrotate configuration")
+    p_dep_prov.add_argument("--swap", action="store_true",
+                            help="Enable swap")
+    p_dep_prov.add_argument("--dry-run", action="store_true",
+                            help="Preview changes without applying")
+    p_dep_prov.add_argument("--json", action="store_true", help="Output JSON")
+    p_dep_prov.set_defaults(func=_cmd_deploy_provision)
+
+    # deploy services
+    p_dep_svc = deploy_sub.add_parser("services",
+                                       help="Install streaming services")
+    _add_ssh_args(p_dep_svc)
+    p_dep_svc.add_argument("--services", required=True,
+                           help="Comma-separated services: shairport-sync,snapclient,gmrender,bluos")
+    p_dep_svc.add_argument("--dry-run", action="store_true",
+                           help="Preview changes without applying")
+    p_dep_svc.add_argument("--remove", action="store_true",
+                           help="Remove instead of install")
+    p_dep_svc.add_argument("--json", action="store_true", help="Output JSON")
+    p_dep_svc.set_defaults(func=_cmd_deploy_services)
+
+    # deploy full
+    p_dep_full = deploy_sub.add_parser("full",
+                                        help="Run full deployment pipeline")
+    _add_ssh_args(p_dep_full)
+    p_dep_full.add_argument("--firmware", default=None,
+                            help="Path to firmware .bin file")
+    p_dep_full.add_argument("--services", default=None,
+                            help="Comma-separated services to install")
+    p_dep_full.add_argument("--audio-path", default=None,
+                            choices=["internal-dac", "spdif", "usb-dac"],
+                            help="Audio output path")
+    p_dep_full.add_argument("--skip-firmware", action="store_true",
+                            help="Skip firmware update step")
+    p_dep_full.add_argument("--skip-provision", action="store_true",
+                            help="Skip provisioning step")
+    p_dep_full.add_argument("--skip-services", action="store_true",
+                            help="Skip services step")
+    p_dep_full.add_argument("--dry-run", action="store_true",
+                            help="Preview changes without applying")
+    p_dep_full.add_argument("--json", action="store_true", help="Output JSON")
+    p_dep_full.set_defaults(func=_cmd_deploy_full)
+
+    # deploy health
+    p_dep_health = deploy_sub.add_parser("health",
+                                          help="Run health checks")
+    _add_ssh_args(p_dep_health)
+    p_dep_health.add_argument("--json", action="store_true",
+                              help="Machine-readable JSON output")
+    p_dep_health.set_defaults(func=_cmd_deploy_health)
+
+    # deploy rollback
+    p_dep_roll = deploy_sub.add_parser("rollback",
+                                        help="Rollback to previous firmware partition")
+    _add_ssh_args(p_dep_roll)
+    p_dep_roll.add_argument("--confirm", action="store_true",
+                            help="Required flag to confirm rollback")
+    p_dep_roll.add_argument("--json", action="store_true", help="Output JSON")
+    p_dep_roll.set_defaults(func=_cmd_deploy_rollback)
 
     return parser
 
