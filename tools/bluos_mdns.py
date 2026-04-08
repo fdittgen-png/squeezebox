@@ -22,7 +22,7 @@ import socket
 import struct
 import threading
 from dataclasses import dataclass, field
-from typing import Optional, Callable, List, Dict
+from typing import Optional, Callable, List, Dict, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +219,30 @@ def _build_mdns_goodbye(service: ServiceRecord) -> bytes:
 # MDNSAnnouncer
 # ---------------------------------------------------------------------------
 
+def get_local_addresses() -> List[str]:
+    """Return a list of local IPv4 addresses for all network interfaces.
+
+    Uses socket.getaddrinfo to discover local addresses.  Falls back to
+    ['127.0.0.1'] if detection fails.
+
+    Returns:
+        List of IPv4 address strings.
+    """
+    try:
+        hostname = socket.gethostname()
+        infos = socket.getaddrinfo(hostname, None, socket.AF_INET, socket.SOCK_DGRAM)
+        addresses: List[str] = []
+        seen: set = set()
+        for info in infos:
+            addr = info[4][0]
+            if addr not in seen:
+                seen.add(addr)
+                addresses.append(addr)
+        return addresses if addresses else ["127.0.0.1"]
+    except OSError:
+        return ["127.0.0.1"]
+
+
 class MDNSAnnouncer:
     """Announces BluOS services via mDNS multicast.
 
@@ -229,6 +253,8 @@ class MDNSAnnouncer:
         services: List of services to announce.
         ttl: Time-to-live for mDNS records.
     """
+
+    REANNOUNCE_INTERVAL = 60  # seconds between re-announcements
 
     def __init__(
         self,
@@ -241,12 +267,22 @@ class MDNSAnnouncer:
         self._registered = False
         self._socket: Optional[socket.socket] = None
         self._socket_factory = socket_factory or self._default_socket_factory
+        self._reannounce_thread: Optional[threading.Thread] = None
+        self._stop_event = threading.Event()
 
     @staticmethod
     def _default_socket_factory() -> socket.socket:
         """Create a default UDP multicast socket."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        # Join the mDNS multicast group on all interfaces
+        mreq = struct.pack(
+            "4s4s",
+            socket.inet_aton(MDNS_MULTICAST_ADDR),
+            socket.inet_aton("0.0.0.0"),
+        )
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
         return sock
 
     @property
@@ -257,8 +293,9 @@ class MDNSAnnouncer:
     def register_services(self) -> None:
         """Register (announce) all services via mDNS multicast.
 
-        Sends mDNS announcement packets for each service to the
-        multicast group 224.0.0.251:5353.
+        Creates a UDP multicast socket, joins the mDNS group
+        224.0.0.251:5353, sends announcement packets for each service,
+        and starts the periodic re-announcement thread.
         """
         if self._registered:
             return
@@ -271,19 +308,69 @@ class MDNSAnnouncer:
 
         self._registered = True
 
+        # Start re-announcement thread
+        self._stop_event.clear()
+        self._reannounce_thread = threading.Thread(
+            target=self._reannounce_loop, daemon=True
+        )
+        self._reannounce_thread.start()
+
+    def _reannounce_loop(self) -> None:
+        """Background loop that re-sends announcements every REANNOUNCE_INTERVAL seconds."""
+        while not self._stop_event.wait(timeout=self.REANNOUNCE_INTERVAL):
+            if not self._registered or self._socket is None:
+                break
+            try:
+                for service in self.services:
+                    packet = _build_mdns_announcement(service, self.ttl)
+                    self._socket.sendto(packet, (MDNS_MULTICAST_ADDR, MDNS_PORT))
+            except OSError:
+                break
+
+    def _build_goodbye_packet(self, service: ServiceRecord) -> bytes:
+        """Build a goodbye packet (TTL=0) for a service.
+
+        Args:
+            service: The service to build a goodbye packet for.
+
+        Returns:
+            Bytes containing the mDNS goodbye packet.
+        """
+        return _build_mdns_announcement(service, ttl=0)
+
     def unregister_services(self) -> None:
         """Unregister (goodbye) all services via mDNS.
 
-        Sends mDNS goodbye packets (TTL=0) so clients remove cached
-        service entries promptly.
+        Stops the re-announcement thread, sends mDNS goodbye packets
+        (TTL=0), leaves the multicast group, and closes the socket.
         """
         if not self._registered:
             return
 
+        # Stop re-announcement thread
+        self._stop_event.set()
+        if self._reannounce_thread is not None:
+            self._reannounce_thread.join(timeout=3)
+            self._reannounce_thread = None
+
         if self._socket:
+            # Send goodbye packets
             for service in self.services:
-                packet = _build_mdns_goodbye(service)
+                packet = self._build_goodbye_packet(service)
                 self._socket.sendto(packet, (MDNS_MULTICAST_ADDR, MDNS_PORT))
+
+            # Leave multicast group
+            try:
+                mreq = struct.pack(
+                    "4s4s",
+                    socket.inet_aton(MDNS_MULTICAST_ADDR),
+                    socket.inet_aton("0.0.0.0"),
+                )
+                self._socket.setsockopt(
+                    socket.IPPROTO_IP, socket.IP_DROP_MEMBERSHIP, mreq
+                )
+            except OSError:
+                pass  # Socket may already be in a bad state
 
             self._socket.close()
             self._socket = None

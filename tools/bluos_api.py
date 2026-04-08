@@ -22,6 +22,8 @@ Refs:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 import urllib.parse
@@ -390,6 +392,26 @@ def build_action_response(action: str, state: Optional[str] = None) -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# ETag generation
+# ---------------------------------------------------------------------------
+
+def _generate_etag(status_dict: Dict[str, Any]) -> str:
+    """Generate an ETag string from a status dictionary.
+
+    Uses a deterministic JSON serialization and SHA-256 hash to produce
+    a consistent ETag for the same status state.
+
+    Args:
+        status_dict: The status dictionary to hash.
+
+    Returns:
+        Hex digest string suitable for use as an ETag.
+    """
+    serialized = json.dumps(status_dict, sort_keys=True, default=str)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]
+
+
+# ---------------------------------------------------------------------------
 # BluOSHTTPHandler
 # ---------------------------------------------------------------------------
 
@@ -502,15 +524,20 @@ class BluOSHTTPHandler(BaseHTTPRequestHandler):
 
         If timeout and etag are provided, waits up to timeout seconds
         for the status to change (etag mismatch) before responding.
+        Uses threading.Condition to efficiently block until a state
+        change notification arrives.
         """
         # Long-polling: wait for status change if etag matches
         if params.timeout is not None and params.etag is not None:
             current_etag = self._get_current_etag()
             if params.etag == current_etag:
-                event = getattr(self.server, "status_event", None)
-                if event is not None:
-                    event.wait(timeout=params.timeout)
-                    event.clear()
+                condition = getattr(self.server, "status_condition", None)
+                if condition is not None:
+                    with condition:
+                        # Re-check etag under lock to avoid race
+                        current_etag = self._get_current_etag()
+                        if params.etag == current_etag:
+                            condition.wait(timeout=params.timeout)
 
         status = self._get_status()
         etag = self._get_current_etag()
@@ -628,7 +655,9 @@ class BluOSHTTPServer:
         self._server: Optional[HTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._status_event = threading.Event()
+        self._status_condition = threading.Condition()
         self._current_etag = str(int(time.time()))
+        self._current_status: Dict[str, Any] = {}
         self._running = False
         self._server_factory = server_factory
 
@@ -647,6 +676,8 @@ class BluOSHTTPServer:
         """Set the current ETag, notifying long-poll waiters."""
         self._current_etag = value
         self._status_event.set()
+        with self._status_condition:
+            self._status_condition.notify_all()
 
     def start(self) -> None:
         """Start the HTTP server in a background thread."""
@@ -668,6 +699,7 @@ class BluOSHTTPServer:
         self._server.mac_address = self.mac_address  # type: ignore[attr-defined]
         self._server.on_command = self._on_command  # type: ignore[attr-defined]
         self._server.status_event = self._status_event  # type: ignore[attr-defined]
+        self._server.status_condition = self._status_condition  # type: ignore[attr-defined]
         self._server.current_etag = self._current_etag  # type: ignore[attr-defined]
 
         self._running = True
@@ -687,14 +719,38 @@ class BluOSHTTPServer:
             self._thread = None
         # Wake up any long-poll waiters
         self._status_event.set()
+        with self._status_condition:
+            self._status_condition.notify_all()
 
-    def notify_status_change(self, new_etag: Optional[str] = None) -> None:
+    def notify_status_change(
+        self,
+        new_etag: Optional[str] = None,
+        status: Optional[Dict[str, Any]] = None,
+    ) -> None:
         """Notify that status has changed, waking long-poll waiters.
 
+        Generates a new ETag (from the status dict if provided, or from
+        the explicit new_etag, or from a timestamp), stores the current
+        status, and wakes all blocked long-poll requests via the
+        threading.Condition.
+
         Args:
-            new_etag: New ETag value. If None, generates one from timestamp.
+            new_etag: New ETag value. If None, generates from status or timestamp.
+            status: Optional new status dict; used for ETag generation.
         """
+        if status is not None:
+            self._current_status = status
+            if new_etag is None:
+                new_etag = _generate_etag(status)
+
         self._current_etag = new_etag or str(int(time.time()))
+
         if self._server:
             self._server.current_etag = self._current_etag  # type: ignore[attr-defined]
+
+        # Wake long-poll waiters via Condition
+        with self._status_condition:
+            self._status_condition.notify_all()
+
+        # Also set the legacy Event for backward compatibility
         self._status_event.set()
