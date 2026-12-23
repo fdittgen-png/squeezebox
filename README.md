@@ -46,7 +46,10 @@ Why the music services do not play on their own: [the reasons, with sources](rad
 ## Install
 
 With one app for Windows, for both devices. It finds the device in the network, starts a trial that changes nothing,
-installs, and brings the original software back: **[how to install](radio/docs/install.md)**.
+installs, and brings the original software back.
+
+- **[Download](https://github.com/fdittgen-png/squeezebox/releases)**: SqueezeboxSetup.exe, under *Assets* of the newest preview. It appears there when this version is merged.
+- **[How to install](radio/docs/install.md)**, and how to go back
 
 ## What is where
 

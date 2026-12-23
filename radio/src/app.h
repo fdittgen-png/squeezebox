@@ -21,7 +21,7 @@
 #include "player.h"
 #endif
 
-#define SBRADIO_VERSION "1.0.0"
+#define SBRADIO_VERSION "1.1.0"
 
 struct AppConfig {
   std::string data = std::string("/etc/") + device::kProgram;                // settings, survives updates

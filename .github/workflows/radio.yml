@@ -137,7 +137,7 @@ jobs:
         if: always()
         with:
           name: setup-app
-          retention-days: 5
+          retention-days: 30
           path: |
             installer/out/SqueezeboxSetup.exe
             ${{ runner.temp }}/window.png
@@ -163,5 +163,5 @@ jobs:
           v=$(sed -n 's/^#define SBRADIO_VERSION "\(.*\)"/\1/p' radio/src/app.h)
           exe=$(find app -name SqueezeboxSetup.exe)
           gh release view "setup-$v" > /dev/null 2>&1 && exit 0
-          gh release create "setup-$v" "$exe" --title "Squeezebox Setup $v" --target "$GITHUB_SHA" \
-            --notes "Tries, installs and removes the new software on a Squeezebox Radio or Touch. How to use it: radio/docs/install.md. Licences and sources: radio/README.md."
+          gh release create "setup-$v" "$exe" --prerelease --title "Squeezebox Setup $v (not yet tested on real devices)" --target "$GITHUB_SHA" \
+            --notes "Tries, installs and removes the new software on a Squeezebox Radio or Touch. The software has only run on a PC and in emulators so far, not on a real device: start with the trial, which installs nothing. How to use it: radio/docs/install.md. Licences and sources: radio/README.md."
