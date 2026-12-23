@@ -111,6 +111,12 @@ target_link_libraries(core PUBLIC mbedtls mbedx509 mbedcrypto opus freetype fdka
 if(SBRADIO_DEVICE)
   target_link_libraries(core PUBLIC atomic)
 endif()
+if(SB_TOUCH)
+  # Built beforehand by ffmpeg-build.sh
+  set(FFMPEG ${CMAKE_BINARY_DIR}/ffmpeg CACHE PATH "Where ffmpeg-build.sh put its result")
+  target_include_directories(core SYSTEM PUBLIC ${FFMPEG}/include)
+  target_link_libraries(core PUBLIC ${FFMPEG}/lib/libavformat.a ${FFMPEG}/lib/libavcodec.a ${FFMPEG}/lib/libswresample.a ${FFMPEG}/lib/libavutil.a m)
+endif()
 add_executable(${PROGRAM} src/main.cpp)
 target_link_libraries(${PROGRAM} core)
 

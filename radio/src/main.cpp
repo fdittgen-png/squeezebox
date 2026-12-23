@@ -18,6 +18,7 @@ static int usage() {
        "  --tmp DIR        short-lived files (/tmp)\n"
        "  --bits 16|24     samples for the converter (24)\n"
        "  --wav FILE       write the sound to a file, for tests\n"
+       "  --media DIR      Touch: where memory cards and USB drives appear (/media)\n"
        "  --no-hardware    run on a PC without display and buttons\n"
        "  --no-services    no music server, AirPlay or BluOS\n"
        "  --syslog         log to the system log\n"
@@ -88,6 +89,7 @@ int main(int argc, char** argv) {
     else if (a == "--bits") c.audio.bits = atoi(val().c_str()) == 16 ? 16 : 24;
     else if (a == "--wav") c.audio.wav = val();
     else if (a == "--airplay") c.airplay = val();
+    else if (a == "--media") c.media = val();
     else if (a == "--no-hardware") c.hardware = false;
     else if (a == "--no-services") c.services = false;
     else if (a == "--script") scr = val();

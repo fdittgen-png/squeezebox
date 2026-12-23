@@ -71,11 +71,10 @@ void ListScreen::draw_row(Canvas& c, App& a, Row& r, int i, int y, int h) {
   else if (i == press_) c.round_rect(6, y + 1, full, h - 2, 10, kDown);
   else c.rect(18, y + h - 1, full - 24, 1, theme::panel);
   Color fg = on ? theme::on_accent : theme::text, sub = on ? Color{70, 48, 4} : theme::dim;
-  int x = 18, pic = h - 13;
-  const Image* im = r.image.empty() ? nullptr : a.image(r.image, 44);
+  int x = 18;
+  const Image* im = r.image.empty() || fabs(speed_) > 1500 ? nullptr : a.image(r.image, 44);
   if (im && *im) { c.image(*im, x + (44 - im->w) / 2, y + (h - im->h) / 2, 5); x += 58; }
   else if (r.icon != Icon::Count) { int z = big_ ? 34 : 28; c.icon(r.icon, x + (44 - z) / 2, y + (h - z) / 2, z, fg); x += 58; }
-  (void)pic;
   int right = has_index() ? W - 38 : W - 20;
   if (has_menu(r) && !big_) { right -= 24; c.icon(Icon::More, right, y + (h - 24) / 2, 24, sub); right -= 12; }
   else if (r.arrow) { right -= 18; c.icon(Icon::Chevron, right, y + (h - 18) / 2, 18, sub); right -= 8; }

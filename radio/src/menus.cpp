@@ -34,6 +34,9 @@ List App::home_menu() {
   }
   s->rows.push_back(row(Icon::Radio, "Radio", [this] { open_radio(); }));
   if (!lms_ip_.empty()) s->rows.push_back(row(Icon::Music, lms_name_.empty() ? "Music server" : lms_name_, [this] { open_page(lms_name_.empty() ? "Music server" : lms_name_, {}); }));
+#if SB_TOUCH
+  home_tiles(s->rows);
+#endif
   if (blu_ && !blu_->players().empty()) s->rows.push_back(row(Icon::Bluos, "BluOS", [this] { open_blu(); }));
   if (audio_.line_in()) { Row r = row(Icon::LineIn, "Line in", [this] { line_in(); }); r.arrow = false; s->rows.push_back(r); }
   s->rows.push_back(row(Icon::Alarm, "Alarm", [this] { open_alarms(); }));
@@ -318,6 +321,12 @@ void App::open_now_menu() {
     s->rows.push_back(r);
   }
   if (mode_ == Mode::Radio || (mode_ == Mode::Server && !lms_url_.empty())) s->rows.push_back(row(Icon::Plus, device::kTouch ? "Save on a remote control button" : "Save on a preset button", [this] { open_presets(); }));
+#if SB_TOUCH
+  if (mode_ == Mode::Local) {
+    s->rows.push_back(row(Icon::Queue, "Queue", [this] { open_queue(); }, strf("%d", (int)local_->queue().size())));
+    s->rows.push_back(row(Icon::Plus, "Save on a remote control button", [this] { open_presets(); }));
+  }
+#endif
   if (mode_ == Mode::Server) s->rows.push_back(row(Icon::Music, "Queue", [this] { open_page("Queue", {"status", "menu:menu", "useContextMenu:1"}); }));
   if (mode_ == Mode::Blu) s->rows.push_back(row(Icon::Speaker, "Choose music", [this] { open_blu_player(blu_player_); }));
   s->rows.push_back(row(Icon::Moon, "Sleep timer", [this] { open_sleep(); }, sleep_at_ ? strf("%d min", (int)((sleep_at_ - mono_ms()) / 60000) + 1) : ""));
@@ -329,7 +338,7 @@ void App::open_presets() {
   for (int i = 1; i <= 6; i++) {
     std::string p = st_.get("preset" + std::to_string(i)), n = "free";
     if (starts_with(p, "radio|")) n = Station::load(p.substr(6)).name;
-    else if (starts_with(p, "server|")) n = url_decode(split(p, '|')[1]);
+    else if (starts_with(p, "server|") || starts_with(p, "local|")) n = url_decode(split(p, '|')[1]);
     Row r = row(Icon::Count, strf("%d   ", i) + n, [this, i] { save_preset(i); show_now(); });
     r.arrow = false;
     s->rows.push_back(r);
@@ -406,10 +415,11 @@ void App::open_alarm(int i) {
   }, kRepeat[a.repeat & 3]));
   std::vector<std::string> names = {"Last station"};
   std::vector<int> id = {0};
+  if (device::kTouch) { names.push_back("Beep from the built-in speaker"); id.push_back(-1); }
   for (int p = 1; p <= 6; p++) {
     std::string v = st_.get("preset" + std::to_string(p));
     if (starts_with(v, "radio|")) names.push_back(Station::load(v.substr(6)).name);
-    else if (starts_with(v, "server|")) names.push_back(url_decode(split(v, '|')[1]));
+    else if (starts_with(v, "server|") || starts_with(v, "local|")) names.push_back(url_decode(split(v, '|')[1]));
     else continue;
     id.push_back(p);
   }

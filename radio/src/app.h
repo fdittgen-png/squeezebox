@@ -17,6 +17,9 @@
 #include "track.h"
 #include "ui.h"
 #include "wifi.h"
+#if SB_TOUCH
+#include "player.h"
+#endif
 
 #define SBRADIO_VERSION "1.0.0"
 
@@ -25,12 +28,13 @@ struct AppConfig {
   std::string share = std::string("/usr/share/") + device::kProgram;         // fonts, certificates
   std::string tmp = "/tmp";
   std::string airplay = "/usr/bin/shairport-sync";
+  std::string media = "/media";                     // Touch: where cards and drives appear
   AudioConfig audio;
   bool hardware = true;   // false on a PC: no display, buttons or network set-up
   bool services = true;   // discovery, AirPlay and so on
 };
 
-enum class Mode { None, Radio, Server, AirPlay, LineIn, Blu };
+enum class Mode { None, Radio, Server, AirPlay, LineIn, Blu, Local };
 
 struct NowPlaying {
   Mode mode = Mode::None;
@@ -42,7 +46,7 @@ struct NowPlaying {
 
 struct AlarmEntry {
   bool on = true;
-  int minutes = 7 * 60, repeat = 0, preset = 0;  // repeat: 0 every day, 1 Monday-Friday, 2 weekend, 3 once. preset 0: last station
+  int minutes = 7 * 60, repeat = 0, preset = 0;  // repeat: 0 every day, 1 Monday-Friday, 2 weekend, 3 once. preset 0: last station, -1 (Touch): beep
   std::string dump() const { return strf("%d|%d|%d|%d", on, minutes, repeat, preset); }
   static AlarmEntry load(const std::string& s);
   // Next time it rings after `now`, 0 when off.
@@ -83,6 +87,7 @@ class App {
   void answer_ring(bool snooze);
   time_t next_alarm(time_t now) const;               // within a day, or 0
   int64_t last_input() const { return last_input_; }
+  void stay_awake() { last_input_ = mono_ms(); }
   bool online() const { return online_; }
 #endif
 
@@ -136,6 +141,45 @@ class App {
   void cycle(bool shuffle);
   void setup_outputs();
   void open_sound();
+  // Music and pictures on cards and drives
+  using Cat = std::shared_ptr<const Catalog>;
+  void start_library();
+  void library_changed();
+  void local_tick();
+  void local_toggle();
+  void local_now(NowPlaying& n);
+  void play_local(std::vector<Song> v, int at);
+  void play_preset_local(const std::string& path);
+  void save_queue();
+  void home_tiles(std::vector<Row>& rows);
+  void open_music();
+  void open_artists();
+  void open_artist(Cat c, int i);
+  void open_albums();
+  void open_album(Cat c, int i);
+  void open_songs(const std::string& title, std::vector<Song> v, bool sorted, bool numbers);
+  void open_all_songs();
+  void open_genre_list();
+  void open_folder(const std::string& dir, const std::string& title);
+  void open_playlist(const std::string& path);
+  void open_playlists();
+  void search_music();
+  void open_queue();
+  void open_pictures();
+  void show_pictures(const std::string& dir, const std::string& first);
+  Row song_row(const Song& s);
+  Row album_row(const Cat& c, int i);
+  void add_acts(Row& r, std::function<std::vector<Song>()> songs);
+  std::string cover_data(const std::string& url);     // "cover:" + path of a song. Any thread.
+  void speaker_alarm();
+  std::unique_ptr<Library> lib_;
+  std::unique_ptr<LocalPlayer> local_;
+  std::vector<Drive> drives_;
+  bool queue_loaded_ = false;
+  int queue_at_ = -1;
+  struct Beeper { std::atomic<bool> stop{false}; std::thread th; ~Beeper() { stop = true; if (th.joinable()) th.join(); } };
+  std::shared_ptr<Beeper> beeper_;
+  int ring_preset_ = 0;
 #else
   void forget_touch() {}
 #endif
@@ -233,7 +277,7 @@ class App {
   std::string toast_;
   Icon toast_icon_ = Icon::Info;
   int64_t toast_until_ = 0, vol_until_ = 0;
-  struct Pic { std::string key; Image im; bool done = false; };
+  struct Pic { std::string key; Image im; bool done = false; std::shared_ptr<std::atomic<bool>> wanted; };
   std::list<Pic> pics_;
 
   // playing
