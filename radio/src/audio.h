@@ -26,6 +26,7 @@ class Audio {
   ~Audio() { stop(); }
   void start();
   void stop();
+  static void restore(const AudioConfig& c);  // the mixer as the original software expects it
 
   // Producer side. A new begin() takes the output over: everything queued by the previous owner is thrown
   // away unless `gapless`, and further write() calls of the previous owner return false.

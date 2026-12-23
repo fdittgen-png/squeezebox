@@ -2,6 +2,8 @@
 
 Custom firmware project for the Logitech Squeezebox Touch, extending the community firmware with modern streaming service integration and multi-protocol support.
 
+> **Squeezebox Radio:** the firmware for the Radio is a separate program in [`radio/`](radio/README.md). The rest of this repository is about the Touch.
+
 ## Goals
 
 - Build on the existing [community firmware](https://github.com/ralph-irving/squeezeos) (SqueezeOS 9.0.1)

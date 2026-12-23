@@ -517,7 +517,7 @@ void App::open_about() {
   info("MAC", mac());
   if (board_.revision()) info("Hardware", strf("Revision %d", board_.revision()));
   Row o = row(Icon::Back, "Original software", [this] {
-    push(std::make_shared<NoteScreen>("Original software", "The Radio restarts with the software from Logitech. Its settings menu has an entry that leads back here.", Icon::Info, [this] { quit(10); }, "Press: start it   Back: cancel"));
+    push(std::make_shared<NoteScreen>("Original software", "The software from Logitech runs until the Radio is restarted. Then this one is back.", Icon::Info, [this] { quit(10); }, "Press: start   Back: cancel"));
   });
   s->rows.push_back(o);
   Row r = row(Icon::Bolt, "Restart", [this] {

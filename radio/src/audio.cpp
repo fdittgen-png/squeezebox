@@ -48,6 +48,12 @@ void Audio::stop() {
   if (th_.joinable()) th_.join();
   if (jacks_.joinable()) jacks_.join();
 }
+void Audio::restore(const AudioConfig& c) {
+  Mixer m;
+  if (!m.open(c.ctl.c_str())) return;
+  for (const char* n : {"Line DAC Playback Volume", "HP DAC Playback Volume", "PCM Playback Volume"}) m.set(n, 127);
+  m.set_enum("Endpoint", m.get("Headphone Switch") > 0 ? "Headphone" : "Speaker");
+}
 
 uint32_t Audio::begin(int rate, bool gapless, int prebuffer_ms) {
   std::unique_lock<std::mutex> l(m_);
@@ -221,7 +227,10 @@ void Audio::emit(int32_t* lr, int frames) {
   else to16_.run(lr, (int16_t*)lr, frames * 2);
   if (wav_) {
     fwrite(lr, cfg_.bits == 24 ? 8 : 4, frames, wav_);
-    sleep_ms(frames * 1000 / out_rate_);
+    // As fast as a converter would take it
+    static double due = 0;
+    due = std::max(due, (double)mono_ms() - 100) + frames * 1000.0 / out_rate_;
+    sleep_ms(std::max(0, (int)(due - mono_ms())));
   } else if (out_.write(lr, frames) < 0) {
     logf("audio: output lost, reopening");
     close_out();

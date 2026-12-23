@@ -3,6 +3,7 @@
 #include <cstring>
 #include <fstream>
 #include <sys/stat.h>
+#include <syslog.h>
 #include <unistd.h>
 
 #include "app.h"
@@ -19,6 +20,8 @@ static int usage() {
        "  --wav FILE       write the sound to a file, for tests\n"
        "  --no-hardware    run on a PC without display and buttons\n"
        "  --no-services    no music server, AirPlay or BluOS\n"
+       "  --syslog         log to the system log\n"
+       "  --restore        set mixer and display back for the original software, and exit\n"
        "  --script FILE    follow a list of commands: turn N, vol N, click KEY, hold KEY, wait MS, shot FILE, quit\n"
        "  --play URL       start with this stream");
   return 2;
@@ -60,6 +63,8 @@ int main(int argc, char** argv) {
     else if (a == "--no-services") c.services = false;
     else if (a == "--script") scr = val();
     else if (a == "--play") play = val();
+    else if (a == "--syslog") { g_syslog = true; openlog("sbradio", 0, LOG_DAEMON); }
+    else if (a == "--restore") { Audio::restore(c.audio); Display d; d.open(); return 0; }
     else if (a == "--version") { puts(SBRADIO_VERSION); return 0; }
     else return usage();
   }

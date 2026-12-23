@@ -24,3 +24,8 @@ get ogg      xiph/ogg          e1774cd77f471443541596e09078e78fdc342e4f  # 1.3.5
 get tremor   sezero/tremor     18a673fc97d95dffff3ccdeea7d493b2a6ab4481
 get libmad   markjeee/libmad   c2f96fa4166446ac99449bdf6905f4218fb7d6b5
 get inter    rsms/inter        2ce9119398be143fa289c3e180824db1b7ed803e  # 4.0, for the font
+# For the AirPlay receiver, a program of its own
+get shairport-sync mikebrady/shairport-sync  0b1c4391ffd398e7b145eb4b98416261380adeea  # 4.3.7
+get libconfig      hyperrealm/libconfig      a211339ea575bb1253e3e24eee47089249f6bda1  # 1.8.3
+get popt           rpm-software-management/popt 9ebcf8f6cbd599002176f97850ddebf60a35bc42  # 1.19
+get certifi        certifi/python-certifi         bf6a4859116b0cba96673893e394298bbe529b1f  # Mozilla's CA certificates

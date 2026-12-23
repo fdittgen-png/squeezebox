@@ -307,6 +307,10 @@ bool Canvas::save_ppm(const std::string& path) const {
 
 // ---- Display ----
 Display::~Display() {
+  if (fd_ >= 0 && flip_) {  // the original software draws on the first page
+    fb_var_screeninfo v;
+    if (!ioctl(fd_, FBIOGET_VSCREENINFO, &v)) { v.yoffset = 0; ioctl(fd_, FBIOPAN_DISPLAY, &v); }
+  }
   if (mem_) munmap(mem_, len_);
   if (fd_ >= 0) close(fd_);
 }
@@ -316,8 +320,10 @@ bool Display::open(const char* dev) {
   fb_fix_screeninfo f{};
   if (fd_ < 0 || ioctl(fd_, FBIOGET_VSCREENINFO, &v) || ioctl(fd_, FBIOGET_FSCREENINFO, &f)) { logf("display: cannot open %s", dev); return false; }
   if (v.xres != 240 || v.yres != 320 || v.bits_per_pixel != 16) { logf("display: unexpected %ux%u at %u bit", v.xres, v.yres, v.bits_per_pixel); return false; }
-  // The driver keeps its second page 256 KB into the memory, not directly behind the first.
-  flip_ = v.yres_virtual >= 640 && f.smem_len >= 256 * 1024 + 240 * 320 * 2;
+  // The second page follows the first, except with the driver for command mode panels, which keeps it 256 KB in.
+  constexpr size_t kPage = 240 * 320 * 2;
+  second_ = f.smem_len == 256 * 1024 + kPage ? 256 * 1024 : kPage;
+  flip_ = v.yres_virtual >= 640 && f.smem_len >= second_ + kPage;
   len_ = f.smem_len;
   mem_ = (uint8_t*)mmap(nullptr, len_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
   if (mem_ == MAP_FAILED) { mem_ = nullptr; return false; }
@@ -335,7 +341,7 @@ void Display::rotate(const uint16_t* s, uint16_t* d) {
 void Display::show(const uint16_t* px) {
   if (!mem_) return;
   int next = flip_ ? !page_ : 0;
-  rotate(px, (uint16_t*)(mem_ + (next ? 256 * 1024 : 0)));
+  rotate(px, (uint16_t*)(mem_ + (next ? second_ : 0)));
   if (!flip_) return;
   fb_var_screeninfo v{};
   if (ioctl(fd_, FBIOGET_VSCREENINFO, &v) == 0) {

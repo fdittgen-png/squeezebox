@@ -28,6 +28,15 @@ want "follows its state"                  'blu /Status\?timeout=60&etag='
 want "a preset returns to the server"     'lms playlist play file:///music/'
 want "the alarm plays the last station"   'radio /stream/2'
 want "shows itself in the network"        'lsdp A'
+air=$(dirname "$bin")/shairport-sync
+if [ -x "$air" ]; then
+  cp "$t/log" "$t/log1"
+  printf 'wait 7000\nshot %s/50-airplay.ppm\nclick pause\nwait 4000\nquit x\n' "$pics" > "$t/script"
+  WORLD_PHONE=10.9.0.3 "$here/run-world.sh" "$t/log" "$bin" --no-hardware --airplay "$air" --data "$t/data" --share "$t/share" --tmp "$t/tmp" --wav "$t/air" --script "$t/script" || bad=1
+  want "a phone connects by AirPlay"      'phone RECORD RTSP/1.0 200'
+  want "pause reaches the phone"          'remote /ctrl-int/1/playpause 99'
+  if python3 -I "$here/tone.py" "$t/air" 500; then echo "ok    its sound arrives clean"; else echo "FAIL  its sound arrives clean"; bad=1; fi
+fi
 [ $bad = 0 ] || sed -n 1,200p "$t/log" | grep -v lsdp
 [ "$pics" = "$t" ] || echo "pictures in $pics"
 rm -rf "$t"

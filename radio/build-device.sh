@@ -1,5 +1,6 @@
 #!/bin/sh
-# Cross-compiles for the Radio in a container. Result: out/sbradio (static, stripped).
+# Cross-compiles for the Radio in a container. Result: out/sbradio and out/shairport-sync
+# (both static).
 set -eu
 cd "$(dirname "$0")"
 ./fetch-deps.sh
@@ -20,5 +21,6 @@ EOF
   ninja -C build-device
   mkdir -p out
   $P-strip -o out/sbradio build-device/sbradio
+  [ out/shairport-sync -nt airplay-build.sh ] || ./airplay-build.sh $P- build-device/third_party/mbedtls /work/out/shairport-sync "-mcpu=arm926ej-s -marm"
 '
-ls -l out/sbradio
+ls -l out

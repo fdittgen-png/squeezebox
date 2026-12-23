@@ -67,7 +67,7 @@ void AirPlay::sound() {
   int64_t last = 0, retry = 0;
   std::vector<int32_t> pcm;
   std::string rest;
-  int avg = 0, tick = 0;
+  int avg = 0, tick = 0, level = 0;
   auto finish = [&] {
     if (!own) return;
     a_.end(own);
@@ -99,7 +99,7 @@ void AirPlay::sound() {
       { std::lock_guard<std::mutex> l(m_); i_.active = i_.playing = true; i_.start_ms = mono_ms(); }
       sounding_ = true;
       rest.clear();
-      avg = 0;
+      avg = tick = 0;
       h_.changed();
     }
     last = mono_ms();
@@ -108,13 +108,25 @@ void AirPlay::sound() {
     pcm.resize(f * 2);
     for (size_t i = 0; i < f * 2; i++) pcm[i] = (int16_t)((uint8_t)rest[2 * i] | rest[2 * i + 1] << 8) * 4096;
     rest.erase(0, f * 4);
-    // The phone's clock and the codec's are never quite the same. Keep the queue at about 350 ms by leaving
-    // out or repeating single samples, at most one in 350.
+    // The phone's clock and the codec's are never quite the same. Once the queue has settled, keep it
+    // there by making some blocks one sample shorter or longer.
     int ms = a_.queued_ms();
     avg = avg ? avg + (ms - avg) / 16 : ms;
-    if (++tick % 4 == 0 && f > 1) {
-      if (avg > 420) pcm.resize(pcm.size() - 2);
-      else if (avg < 260 && avg > 0) { pcm.push_back(pcm[pcm.size() - 2]); pcm.push_back(pcm[pcm.size() - 2]); }
+    if (++tick == 250) level = std::min(500, std::max(150, avg));
+    if (tick > 250 && tick % 4 == 0 && f > 1) {
+      // The step of one sample is spread over the whole block, so that it cannot click.
+      int step = avg > level + 40 ? -1 : avg < level - 40 ? 1 : 0;
+      if (step) {
+        size_t n = f + step;
+        std::vector<int32_t> r(n * 2);
+        for (size_t i = 0; i < n; i++) {
+          uint64_t at = n > 1 ? (uint64_t)i * (f - 1) * 65536 / (n - 1) : 0;
+          size_t k = std::min((size_t)(at >> 16), f - 2);
+          int w = (int)(at - ((uint64_t)k << 16));
+          for (int c = 0; c < 2; c++) r[2 * i + c] = pcm[2 * k + c] + (int32_t)(((int64_t)pcm[2 * k + 2 + c] - pcm[2 * k + c]) * w >> 16);
+        }
+        pcm.swap(r);
+      }
     }
     if (!a_.write(own, pcm.data(), (int)pcm.size() / 2)) { own = 0; sounding_ = false; { std::lock_guard<std::mutex> l(m_); i_ = AirInfo(); } kick_ = true; h_.changed(); }
   }

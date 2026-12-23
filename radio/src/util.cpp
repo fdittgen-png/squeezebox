@@ -6,13 +6,20 @@
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
+#include <syslog.h>
 #include <unistd.h>
 
+bool g_syslog = false;
 void logf(const char* fmt, ...) {
   static std::mutex m;
   std::lock_guard<std::mutex> l(m);
   va_list ap;
   va_start(ap, fmt);
+  if (g_syslog) {
+    vsyslog(LOG_DAEMON | LOG_NOTICE, fmt, ap);
+    va_end(ap);
+    return;
+  }
   fprintf(stderr, "[%lld.%03d] ", (long long)(mono_ms() / 1000), (int)(mono_ms() % 1000));
   vfprintf(stderr, fmt, ap);
   fputc('\n', stderr);

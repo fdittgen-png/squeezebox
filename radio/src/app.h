@@ -24,7 +24,6 @@ struct AppConfig {
   std::string share = "/usr/share/sbradio";         // fonts, certificates
   std::string tmp = "/tmp";
   std::string airplay = "/usr/bin/shairport-sync";
-  std::string original = "/usr/bin/sbradio-original";  // starts the original software
   AudioConfig audio;
   bool hardware = true;   // false on a PC: no display, buttons or network set-up
   bool services = true;   // discovery, AirPlay and so on

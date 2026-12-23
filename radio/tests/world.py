@@ -9,6 +9,7 @@ import json, os, socket, socketserver, struct, sys, threading, time, urllib.pars
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 IP, BCAST, LOG = sys.argv[1:4]
+BIND = os.environ.get("WORLD_BIND", IP)  # differs when the Radio reaches this machine by another address
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
 lock = threading.Lock()
 
@@ -131,7 +132,7 @@ def play(n):
 
 
 def slim_tcp():
-    s = socket.create_server((IP, 3483))
+    s = socket.create_server((BIND, 3483))
     while True:
         c, a = s.accept()
         c.settimeout(None)
@@ -273,6 +274,91 @@ class Blu(Quiet):
         self.out("<ok/>", "text/xml")
 
 
+# ---- A phone that sends by AirPlay (classic, unencrypted PCM) ----
+def phone(radio):
+    time.sleep(4)
+    ctl, tim, aud = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(3)]
+    for k in (ctl, tim, aud):
+        k.bind((IP, 0))
+    c = socket.create_connection((radio, 5000), 5)
+    f = c.makefile("rb")
+    seq = [0]
+    ntp = lambda t: struct.pack(">II", int(t) + 2208988800, int((t % 1) * 2 ** 32))
+
+    def timing():
+        while True:
+            d, a = tim.recvfrom(100)
+            n = ntp(time.time())
+            tim.sendto(b"\x80\xd3\0\7" + b"\0" * 4 + d[24:32] + n + n, a)
+    threading.Thread(target=timing, daemon=True).start()
+
+    def rtsp(m, body=b"", ctype="", **h):
+        seq[0] += 1
+        r = "%s rtsp://%s/1 RTSP/1.0\r\nCSeq: %d\r\nDACP-ID: AB12\r\nActive-Remote: 99\r\nUser-Agent: iTunes/12\r\n" % (m, IP, seq[0])
+        for k, v in h.items():
+            r += "%s: %s\r\n" % (k.replace("_", "-"), v)
+        if body:
+            r += "Content-Type: %s\r\nContent-Length: %d\r\n" % (ctype, len(body))
+        c.sendall(r.encode() + b"\r\n" + body)
+        st, hd = f.readline().decode().strip(), {}
+        while True:
+            l = f.readline().decode().strip()
+            if not l:
+                break
+            k, v = l.split(":", 1)
+            hd[k.lower()] = v.strip()
+        f.read(int(hd.get("content-length", 0)))
+        log("phone", m, st)
+        return hd
+    rtsp("OPTIONS")
+    rtsp("ANNOUNCE", ("v=0\r\no=iTunes 1 0 IN IP4 %s\r\ns=iTunes\r\nc=IN IP4 %s\r\nt=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/44100/2\r\n" % (IP, radio)).encode(), "application/sdp")
+    h = rtsp("SETUP", Transport="RTP/AVP/UDP;unicast;interleaved=0-1;mode=record;control_port=%d;timing_port=%d" % (ctl.getsockname()[1], tim.getsockname()[1]))
+    port = {k: int(v) for k, v in (x.split("=") for x in h["transport"].split(";") if "_port=" in x)}
+    base, s0 = 100000, 1000
+    rtsp("RECORD", Session="1", Range="npt=0-", RTP_Info="seq=%d;rtptime=%d" % (s0, base))
+    rtsp("SET_PARAMETER", b"volume: -15.0\r\n", "text/parameters")
+    item = lambda k, v: k + struct.pack(">I", len(v)) + v
+    rtsp("SET_PARAMETER", item(b"mlit", item(b"minm", "Vom Telefon".encode()) + item(b"asar", b"Testband") + item(b"asal", b"Testalbum")), "application/x-dmap-tagged", RTP_Info="rtptime=%d" % base)
+    tone, pos = bytearray(), 0
+    import math
+    for i in range(44100):
+        v = int(9000 * math.sin(2 * math.pi * 500 * i / 44100))
+        tone += struct.pack(">hh", v, v)
+    t0, n = time.time(), 0
+    while time.time() - t0 < 6:
+        if n % 125 == 0:
+            rt = base + n * 352
+            ctl.sendto((b"\x90" if n == 0 else b"\x80") + b"\xd4\0\7" + struct.pack(">I", rt) + ntp(t0 + n * 352 / 44100) + struct.pack(">I", rt + 77175), (radio, port["control_port"]))
+        b = bytes((tone + tone[:1408])[pos:pos + 1408])
+        pos = (pos + 1408) % len(tone)
+        aud.sendto(b"\x80" + (b"\xe0" if n == 0 else b"\x60") + struct.pack(">HII", (s0 + n) & 65535, base + n * 352, 7) + b, (radio, port["server_port"]))
+        n += 1
+        w = t0 + n * 352 / 44100 - time.time()
+        if w > 0:
+            time.sleep(w)
+    rtsp("TEARDOWN", Session="1")
+    log("phone done")
+
+
+def dacp():
+    """Answers the search for the phone's remote control and writes down the orders."""
+    m = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    m.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    m.bind(("", 5353))
+    m.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton("224.0.0.251") + socket.inet_aton(IP))
+    want = b"\x11iTunes_Ctrl_AB12\x05_dacp\x04_tcp\x05local\0".replace(b"\x11", b"\x10")
+    while True:
+        d, a = m.recvfrom(2000)
+        if want in d and not d[2] & 0x80:
+            m.sendto(b"\0\0\x84\0\0\0\0\1\0\0\0\0" + want + struct.pack(">HHIHHHH", 33, 1, 120, 8, 0, 0, 3689) + b"\0\0", a)
+
+
+class Remote(Quiet):
+    def do_GET(self):
+        log("remote", self.path, self.headers.get("Active-Remote"))
+        self.out(b"", "text/plain", 204)
+
+
 def lsdp():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -303,7 +389,11 @@ class Http(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     for h, p in ((Radio, 8000), (Lms, 9000), (Blu, 11000)):
-        threading.Thread(target=Http((IP, p), h).serve_forever, daemon=True).start()
+        threading.Thread(target=Http((BIND, p), h).serve_forever, daemon=True).start()
+    if os.environ.get("WORLD_PHONE"):
+        threading.Thread(target=Http((IP, 3689), Remote).serve_forever, daemon=True).start()
+        threading.Thread(target=dacp, daemon=True).start()
+        threading.Thread(target=phone, args=(os.environ["WORLD_PHONE"],), daemon=True).start()
     for f in (slim_tcp, slim_udp):
         threading.Thread(target=f, daemon=True).start()
     log("ready")

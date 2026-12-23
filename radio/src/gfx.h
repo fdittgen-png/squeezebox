@@ -78,7 +78,7 @@ class Display {
  private:
   int fd_ = -1;
   uint8_t* mem_ = nullptr;
-  size_t len_ = 0;
+  size_t len_ = 0, second_ = 0;
   bool flip_ = false;
   int page_ = 0;
 };

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+extern bool g_syslog;  // log to syslog instead of standard error
 void logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
 int64_t mono_ms();

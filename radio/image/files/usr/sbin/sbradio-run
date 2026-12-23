@@ -1,0 +1,68 @@
+#!/bin/sh
+# Keeps sbradio running. This process is the one the hardware watchdog looks after, so the Radio restarts by
+# itself should this script ever die. sbradio is restarted when it ends or stops responding. After three
+# failures in a row, or when the user asks for it, the original software takes this process over until the
+# next restart.
+BIN=${SB_BIN:-/usr/bin}
+SHARE=${SB_SHARE:-/usr/share/sbradio}
+DATA=${SB_DATA:-/etc/sbradio}
+TMP=${SB_TMP:-/tmp}
+ORIGINAL=${SB_ORIGINAL:-/usr/bin/jive}
+STEP=${SB_STEP:-3}
+# Extra options, for example "--bits 16", can be kept in a file.
+[ -f $DATA/options ] && read SB_ARGS < $DATA/options
+child=
+
+say() { /usr/bin/logger -t sbradio-run "$1"; }
+uptime_s() { read a b < /proc/uptime; echo ${a%.*}; }
+stop() {
+	if [ -n "$child" ]; then
+		kill $child 2>/dev/null
+		n=0
+		while kill -0 $child 2>/dev/null && [ $n -lt 6 ]; do sleep 1; n=$((n+1)); done
+		kill -9 $child 2>/dev/null
+	fi
+	exit 0
+}
+original() {
+	say "starting the original software: $1"
+	killall -9 shairport-sync 2>/dev/null
+	$BIN/sbradio --restore
+	export SQUEEZEPLAY_HOME=/etc/squeezeplay SDL_NOMOUSE=1 ALSA_CONFIG_PATH=/usr/share/alsa/alsa.conf
+	[ -e $SQUEEZEPLAY_HOME/config ] && . $SQUEEZEPLAY_HOME/config
+	trap - TERM INT
+	cd /usr/bin
+	exec $ORIGINAL
+}
+trap stop TERM INT
+
+fails=0
+while true; do
+	rm -f $TMP/sbradio.alive
+	killall -9 shairport-sync 2>/dev/null  # one that a crash left behind would keep the port
+	began=$(uptime_s)
+	$BIN/sbradio --syslog --data $DATA --share $SHARE --tmp $TMP --airplay $BIN/shairport-sync $SB_ARGS &
+	child=$!
+	last=
+	same=0
+	while kill -0 $child 2>/dev/null; do
+		sleep $STEP
+		beat=
+		[ -f $TMP/sbradio.alive ] && read beat < $TMP/sbradio.alive
+		if [ "x$beat" = "x$last" ]; then same=$((same+1)); else same=0; last=$beat; fi
+		if [ $same -ge 15 ]; then
+			say "sbradio does not respond"
+			kill -9 $child
+			same=0
+		fi
+	done
+	wait $child
+	code=$?
+	child=
+	[ $code -eq 10 ] && original "chosen in the menu"
+	say "sbradio ended with code $code"
+	[ $(($(uptime_s) - began)) -gt 600 ] && fails=0
+	fails=$((fails+1))
+	[ $fails -ge 3 ] && original "sbradio failed three times"
+	sleep 1
+done

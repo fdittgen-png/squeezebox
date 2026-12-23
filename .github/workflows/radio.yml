@@ -1,0 +1,53 @@
+name: Squeezebox Radio
+
+on:
+  push:
+    branches: [main]
+    paths: ["radio/**", ".github/workflows/radio.yml"]
+  pull_request:
+    paths: ["radio/**", ".github/workflows/radio.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: radio
+
+jobs:
+  test:
+    name: Tests on a PC
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: radio/third_party
+          key: radio-deps-${{ hashFiles('radio/fetch-deps.sh') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build autoconf automake libtool iproute2
+      - run: ./fetch-deps.sh
+      - run: cmake -B build -G Ninja && ninja -C build
+      - run: build/tests
+      - run: ./airplay-build.sh "" build/third_party/mbedtls "$PWD/build/shairport-sync"
+      - run: sudo tests/e2e.sh build/sbradio
+      - name: Memory checks
+        run: |
+          cmake -B build-san -G Ninja -DSBRADIO_SANITIZE=ON
+          ninja -C build-san sbradio tests
+          build-san/tests
+
+  device:
+    name: Build for the Radio
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: radio/third_party
+          key: radio-deps-${{ hashFiles('radio/fetch-deps.sh') }}
+      - run: ./build-device.sh
+      - name: Tests on an emulated ARM926
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user
+          sudo ln -s "$PWD" /work
+          qemu-arm -cpu arm926 build-device/tests
