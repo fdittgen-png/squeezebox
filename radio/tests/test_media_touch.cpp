@@ -192,6 +192,7 @@ struct Rig {
   static AudioConfig cfg(const std::string& w) { AudioConfig c; c.wav = w; return c; }
   explicit Rig(const std::string& name) : wav("/tmp/sbtouch-" + std::to_string(getpid()) + name), a(cfg(wav)), p(a) { a.start(); a.set_volume(100); }
   ~Rig() { p.stop(); a.stop(); unlink(wav.c_str()); }
+  Pcmv recording() { a.stop(); return read_out(wav); }  // stopping writes the rest of the file
   bool until(const std::function<bool()>& f, int ms) { for (int64_t e = mono_ms() + ms; mono_ms() < e; sleep_ms(20)) { p.tick(); if (f()) return true; } return false; }
 };
 
@@ -203,7 +204,7 @@ static void exact() {
   Rig r("noise");
   r.p.play(songs({"/Formats/noise.flac"}), 0);
   CHECK(r.until([&] { return !r.p.active(); }, 6000));
-  Pcmv got = read_out(r.wav);
+  Pcmv got = r.recording();
   auto s24 = [](int32_t v) { int32_t o[1]; dsp::to_s24(&v, o, 1); return o[0]; };
   size_t at = 0, same = 0;
   while (at < got.size() && got[at] != s24(want[0])) at++;
@@ -216,7 +217,7 @@ static void gapless(const std::string& ext, double limit) {
   bool second = false;
   CHECK(r.until([&] { if (r.p.index() == 1 && r.p.active()) second = true; return !r.p.active(); }, 9000));
   CHECK(second);
-  Pcmv g = read_out(r.wav);
+  Pcmv g = r.recording();
   // The whole is one tone: what a fitted 997 Hz leaves over around the cut has to be small.
   size_t a = 0;
   while (a < g.size() && !g[a]) a++;

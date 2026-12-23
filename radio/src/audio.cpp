@@ -11,7 +11,7 @@
 namespace {
 constexpr int kPeriod = Sink::kPeriod;
 constexpr size_t kRing = device::kMaxRate * 2 * 2;  // two seconds of decoded audio; the compressed buffer is larger
-constexpr int kIdleMs = 20000;                 // amplifier off after this much silence
+constexpr int kIdleMs = device::kIdleMs;
 }  // namespace
 
 void Audio::start() {
