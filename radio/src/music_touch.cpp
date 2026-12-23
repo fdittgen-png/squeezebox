@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <unistd.h>
 
 #include "app.h"
 #include "sink_touch.h"
@@ -111,7 +112,14 @@ void App::play_preset_local(const std::string& path) {
   for (auto& a : c->albums)
     for (int i : a.songs) if (c->songs[i].path == path) { bool sh = local_->shuffle(); play_local(pick(*c, a.songs), sh ? -1 : 0); return; }
   for (auto& s : c->songs) if (s.path == path) { play_local({s}, 0); return; }
-  toast("The card with this music is not there", Icon::Card);
+  // The search may not have come this far yet: play the folder.
+  async([this, path, c]() -> std::function<void()> {
+    std::vector<std::string> f;
+    if (!access(path.c_str(), R_OK)) for (auto& e : Library::list(path.substr(0, path.rfind('/')))) if (!e.dir && is_audio_file(e.name)) f.push_back(e.path);
+    int at = (int)(std::find(f.begin(), f.end(), path) - f.begin());
+    auto v = std::make_shared<std::vector<Song>>(look_up(*c, f));
+    return [this, v, at] { if (v->empty()) toast("The card with this music is not there", Icon::Card); else play_local(*v, local_->shuffle() ? -1 : at); };
+  });
 }
 void App::local_now(NowPlaying& n) {
   n.source = "My music";
