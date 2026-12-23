@@ -14,7 +14,7 @@ settings are the same, and the [list of what both play](../README.md#what-both-p
 | Decoders, files, library, gapless playback, seeking, menus, music server, BluOS, AirPlay, alarm | Tests on a PC and, except for menus and network, on an emulated ARM1136 (`tests/`) |
 | Start, screen, touch panel, remote control, plugging in a USB drive, restart after a hang | The original system files of the Touch with a newer kernel in QEMU, with simulated devices |
 | Sound | On simulated sound cards with the names and limits of the real ones. At full volume every sample of a 96 kHz, 24 bit file arrives unchanged at the analogue, the digital and the USB output |
-| Trial and installing | With the setup app: the trial on the original software in QEMU, installing with the original flash tools on a simulated chip |
+| Trial, installing, going back | With the setup app: the trial on the original software in QEMU, the flash memory with the original flash tools on a simulated chip |
 | SD card | As a folder on the PC, and as a drive in QEMU. Not the socket itself |
 | Real sound, S/PDIF sockets, touch panel, light and proximity sensor, Wi-Fi, Ethernet, starting after installation | **Only from the driver sources.** Needs a real Touch |
 

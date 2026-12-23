@@ -20,7 +20,7 @@ Radio and a real Touch. It runs from memory and installs nothing.
 | Tests on an emulated processor of the same type | Yes | Yes, except network streams |
 | Start, screen and trial in an emulator, with the original system files | Yes, with the original kernel | Yes, with a newer kernel |
 | Installing, with the original flash tools on a simulated chip | Yes | Yes |
-| Going back to the original software, on a simulated chip | Yes | Not yet on the Touch. It uses the same steps |
+| Going back to the original software, on a simulated chip | Yes | Yes |
 | Sound on the real converters and sockets | **Not tested** | **Not tested** |
 | Buttons, knobs, touch panel, sensors, Wi-Fi on the real device | **Not tested** | **Not tested** |
 | Starting after installation on the real device | **Not tested** | **Not tested** |
