@@ -20,6 +20,7 @@ ol, ul { margin: 0 0 14px; padding-left: 22px } li { margin: 4px 0 }
 button { font: inherit; font-weight: 600; border-radius: 9px; padding: 11px 18px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer }
 button.main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink) }
 button.text { border: 0; padding: 4px 0; font-weight: 400; color: var(--soft); text-decoration: underline; text-underline-offset: 3px }
+button:disabled { opacity: .55; cursor: progress }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 18px }
 input { font: inherit; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); min-width: 0; flex: 1 }
@@ -36,7 +37,7 @@ summary { cursor: pointer; color: var(--soft) } details { margin-top: 20px }
 <script>
 'use strict';
 const m = document.getElementById('m');
-let state = null, shown = '', page = '', note = '', lost = 0;
+let state = null, shown = '', page = '', note = '', lost = 0, busy = '';
 
 // Builds elements; text is always set as text.
 function el(tag, props, ...kids) {
@@ -47,14 +48,24 @@ function el(tag, props, ...kids) {
 }
 const p = (t, c) => el('p', c ? {class: c} : {}, t);
 const button = (t, f, c) => el('button', {class: c || '', click: f}, t);
+// One request at a time. Until it is answered, the page says that something is going on.
 async function call(what, data) {
+  if (busy) return;
   note = '';
+  busy = what;
+  waiting();
   try {
     const r = await fetch(what, {method: 'POST', body: JSON.stringify(data || {})});
     if (!r.ok) note = await r.text();
-  } catch { }
+  } catch { note = 'The app did not answer. Please try again.'; }
+  busy = '';
+  shown = '';
   page = '';
   await poll();
+}
+function waiting() {
+  for (const b of m.querySelectorAll('button')) b.disabled = true;
+  if (busy === 'connect') m.append(el('div', {class: 'bar wait'}, el('i')), p('Connecting to the Squeezebox. This takes a few seconds.', 'soft'));
 }
 const go = n => () => { page = n; draw(); };
 
@@ -158,7 +169,8 @@ function main() {
       it() === 'Radio' && el('div', {class: 'row'}, button('Try with 16 bit sound', () => call('try16'))),
       p((it() === 'Radio' ? 'Anything else: save' : 'Save') + ' a report, and describe what you saw or heard. Unplugging the ' + it() + '' + (it() === 'Radio' ? ', and its battery if it has one,' : '') + ' always ends the trial.')),
     foot()];
-  const head = j.result === 'installed' ? [el('h1', {}, 'Installed'), p('The ' + it() + ' has restarted with the new software.', 'good')]
+  const head = j.result === 'installed' ? [el('h1', {}, 'Installed'), p('The ' + it() + ' has restarted with the new software.', 'good'),
+      p('Go on at the ' + it() + ': it asks for your country and, if it does not find your network, for the Wi-Fi password. Then choose Radio. You can close this window.')]
     : j.result === 'original' ? [el('h1', {}, 'The original software is back'), p('The ' + it() + ' has restarted with it.', 'good')]
     : j.result === 'ended' ? [el('h1', {}, 'The trial has ended'), p('The ' + it() + ' has restarted with the software that is installed.', 'good')]
     : [el('h1', {}, r.ours ? 'Connected' : 'Try the new software'),
@@ -171,7 +183,7 @@ function main() {
 }
 
 function draw() {
-  if (!state) return;
+  if (!state || busy) return;
   const key = JSON.stringify([state.radio, state.addr, state.ask, state.job, state.radio ? 0 : state.found, page, note]);
   if (key === shown) return;
   const was = document.activeElement && document.activeElement.id, text = was && document.activeElement.value;

@@ -42,6 +42,8 @@ one, whether a USB converter is used, and a fixed volume for amplifiers with a c
 | Pull the line on the playing screen | Another place in the song |
 | Remote control | Arrows move the marked line, 1 to 6 play what was saved, held they save what is playing. All its other keys work too |
 
+A message at the bottom goes away when it is touched. After *9 more minutes* the clock shows *Alarm off*.
+
 The screen follows the light in the room, and wakes when a hand comes near.
 
 ## Music and pictures from SD card and USB

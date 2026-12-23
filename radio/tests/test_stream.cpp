@@ -1,54 +1,60 @@
 #include <algorithm>
 #include <cstring>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "../src/audio.h"
 #include "../src/stream.h"
 #include "../src/track.h"
+#include "server.h"
 #include "test.h"
 
-// A tiny web server for the tests: path -> whole response.
-class TestServer {
- public:
-  using Handler = std::function<std::string(const std::string& path, const std::string& request)>;
-  explicit TestServer(Handler h) : h_(std::move(h)) {
-    for (port = 18000; (fd_ = tcp_listen(port)) < 0; port++) {}
-    th_ = std::thread([this] {
-      while (!stop_) {
-        pollfd p{fd_, POLLIN, 0};
-        if (poll(&p, 1, 50) <= 0) continue;
-        int c = accept(fd_, nullptr, nullptr);
-        std::string r;
-        char b[4096];
-        ssize_t n;
-        while (r.find("\r\n\r\n") == std::string::npos && (n = recv(c, b, sizeof b, 0)) > 0) r.append(b, n);
-        std::string path = r.substr(4, r.find(' ', 4) - 4), out = h_(path, r);
-        for (size_t o = 0; o < out.size();) { n = send(c, out.data() + o, out.size() - o, MSG_NOSIGNAL); if (n <= 0) break; o += n; }
-        close(c);
-      }
-      close(fd_);
-    });
-  }
-  ~TestServer() { stop_ = true; th_.join(); }
-  std::string url(const std::string& p) { return "http://127.0.0.1:" + std::to_string(port) + p; }
-  int port;
- private:
-  Handler h_;
-  int fd_;
-  std::atomic<bool> stop_{false};
-  std::thread th_;
-};
-static std::string ok(const std::string& type, const std::string& body, const std::string& extra = "") {
-  return "HTTP/1.1 200 OK\r\nContent-Type: " + type + "\r\nContent-Length: " + std::to_string(body.size()) + "\r\n" + extra + "\r\n" + body;
-}
 static std::string slurp(NetStream& s) {
   std::string r;
   uint8_t b[1000];
   int n;
   while ((n = s.read(b, sizeof b)) > 0) r.append((char*)b, n);
   return r;
+}
+
+// A station that was playing is not given up when its server does not know it for a moment.
+static void comes_back() {
+  std::atomic<int> n{0};
+  TestServer t([&](const std::string&, const std::string&) -> std::string {
+    int i = n++;
+    if (i == 1 || i == 2) return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+    return "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n" + std::string(50000, i ? 'b' : 'a');
+  });
+  NetStream s(t.url("/live"));
+  std::string all;
+  uint8_t b[1000];
+  while (all.size() < 100000) { int k = s.read(b, sizeof b); if (k <= 0) break; all.append((char*)b, k); }
+  CHECK_EQ(all.size(), (size_t)100000);
+  CHECK_EQ(all.back(), 'b');
+  // One that never played is, and says why
+  TestServer none([](const std::string&, const std::string&) { return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"; });
+  NetStream f(none.url("/live"));
+  CHECK_EQ(f.read(b, sizeof b), 0);
+  CHECK_EQ((int)f.state(), (int)NetStream::Failed);
+  CHECK_EQ(stream_error(f.error()), std::string("The station is no longer at this address"));
+  CHECK_EQ(stream_error("Server error 503"), std::string("The station does not answer"));
+  CHECK_EQ(stream_error("Server error 403"), std::string("The station does not let this device in"));
+}
+static void keep_alive() {
+  auto answer = [](const std::string& path, const std::string&) {
+    if (path == "/chunks") return std::string("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n");
+    return ok("text/plain", path);
+  };
+  HttpOpts o;
+  o.keep = true;
+  for (bool keep : {true, false}) {  // the second server hangs up every time, although it does not say so
+    TestServer t(answer, keep);
+    Http h;
+    std::string b;
+    CHECK(http_fetch(h, t.url("/one"), b, o, 1000) && b == "/one");
+    CHECK(http_fetch(h, t.url("/chunks"), b, o, 1000) && b == "abcde");
+    CHECK(http_fetch(h, t.url("/three"), b, o, 1000) && b == "/three");
+    CHECK_EQ((int)t.connections, keep ? 1 : 3);
+    h.close();
+  }
 }
 
 void test_stream() {
@@ -150,4 +156,6 @@ void test_stream() {
   int32_t mx = 0;
   for (size_t i = 0; i + 4 <= pcm.size(); i += 4) { int32_t v; memcpy(&v, &pcm[i], 4); mx = std::max(mx, abs(v)); }
   CHECK(mx > (1 << 21) && mx < (1 << 23));
+  comes_back();
+  keep_alive();
 }

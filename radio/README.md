@@ -58,16 +58,26 @@ Not possible, and why:
 |---|---|
 | Large knob | Turn: move. Press: choose. On the playing screen, press for favourites, presets and the sleep timer |
 | Volume knob | Turn: volume, separately for loudspeaker and headphones. Press: mute |
-| 1 to 6 | Press: play. Hold: save what is playing |
+| 1 to 6 | Press: play. Hold: save what is playing: a station, music from the server, or what was started from here on a BluOS player |
 | + | Keeps the station in the favourites, or adds the marked piece to the queue |
 | Play, Pause | Pause held: stop |
 | Previous, next | Skip. With radio: through the favourites |
 | Home | Home screen, and from there back to what is playing |
 | Back | One step back. Held: home screen |
-| Alarm | Alarm settings. While it rings, every button except power means nine more minutes |
-| Power | On, or clock. Held: really off |
+| Alarm | Alarm settings. While it rings, every button except power and pause means nine more minutes, and power during these minutes switches the alarm off |
+| Power | Clock, or on. A station that was playing goes on. Held: really off |
 
 The infrared remote control works too. Settings are saved in `/etc/sbradio`.
+
+## How it is made
+
+- `sources.h`: everything that can play is one class behind one interface: radio, music server, AirPlay, line in, BluOS and,
+  on the Touch, cards and drives. The rest of the program only talks to the one that is chosen.
+- `alarm.h`: when it rings, rings again and goes to sleep, and how loud it is meanwhile. It knows neither screen nor sound and
+  is told the time, so tests can let a night pass at once.
+- `app.h`: the main loop, the screens and the buttons, all on one thread. What may take time runs in a `Pool` and comes back
+  as a message.
+- Files named `*_radio.cpp` or `*_touch.cpp` belong to one device, `device.h` lists what differs.
 
 ## Build
 
