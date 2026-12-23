@@ -20,11 +20,15 @@ bool one_of(const std::string& e, const char* list) { return !e.empty() && std::
 struct Input {
   AVFormatContext* f = nullptr;
   ~Input() { avformat_close_input(&f); }
-  bool open(const std::string& path) {
+  bool open(const std::string& path, bool whole = false) {  // whole: without what the edit list of an MP4 cuts off
     static std::once_flag quiet;
     std::call_once(quiet, [] { av_log_set_level(AV_LOG_QUIET); });
     // "file:" keeps names with a colon from being taken for an address
-    return avformat_open_input(&f, ("file:" + path).c_str(), nullptr, nullptr) >= 0;
+    AVDictionary* o = nullptr;
+    if (whole) av_dict_set(&o, "ignore_editlist", "1", 0);
+    int r = avformat_open_input(&f, ("file:" + path).c_str(), nullptr, &o);
+    av_dict_free(&o);
+    return r >= 0;
   }
   int audio() const {
     for (unsigned i = 0; i < f->nb_streams; i++) if (f->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) return (int)i;
@@ -45,7 +49,7 @@ const char* codec_name(AVCodecID id) {
     case AV_CODEC_ID_AAC: return "AAC";
     case AV_CODEC_ID_ALAC: return "ALAC";
     case AV_CODEC_ID_FLAC: return "FLAC";
-    case AV_CODEC_ID_VORBIS: return "Ogg Vorbis";
+    case AV_CODEC_ID_VORBIS: return "Vorbis";
     case AV_CODEC_ID_OPUS: return "Opus";
     case AV_CODEC_ID_APE: return "Monkey's Audio";
     case AV_CODEC_ID_WAVPACK: return "WavPack";
@@ -55,6 +59,9 @@ const char* codec_name(AVCodecID id) {
     case AV_CODEC_ID_TTA: return "TTA";
     case AV_CODEC_ID_TAK: return "TAK";
     case AV_CODEC_ID_MUSEPACK7: case AV_CODEC_ID_MUSEPACK8: return "Musepack";
+    case AV_CODEC_ID_AC3: case AV_CODEC_ID_EAC3: return "AC-3";
+    case AV_CODEC_ID_DTS: return "DTS";
+    case AV_CODEC_ID_MP2: return "MP2";
     default: return "PCM";
   }
 }
@@ -92,6 +99,24 @@ class File : public MediaFile {
     bitrate = (int)((br + 500) / 1000);
     title = in_.tag("title");
     set_gain(gain);
+    // MP4 stores whole AAC frames. The table of times, or a note iTunes leaves, says where the music ends in the last one.
+    unsigned samples = 0;
+    if (strstr(in_.f->iformat->name, "mp4") && s->codecpar->sample_rate > 0) {
+      first_ = s->start_time == AV_NOPTS_VALUE ? 0 : s->start_time;
+      if (sscanf(in_.tag("iTunSMPB").c_str(), "%*x %*x %*x %x", &samples) == 1 && samples > 0) end_ = samples;
+      else if (s->duration > 0) {
+        end_ = s->duration;
+        // The edit list often counts in milliseconds and then cuts off up to 48 samples too much. In that case
+        // the lengths of the frames are right.
+        Input all;
+        const AVIndexEntry* i = avformat_index_get_entry(s, 0);
+        if (all.open(path, true) && all.audio() >= 0 && i) {
+          int64_t e = all.f->streams[all.audio()]->duration + std::min<int64_t>(0, i->timestamp - first_);
+          if (e > end_ && av_rescale_q(e - end_, s->time_base, {1, 100000}) <= 105) end_ = e;
+        }
+        end_ = av_rescale_q(end_, s->time_base, {1, s->codecpar->sample_rate});
+      }
+    }
     if (at_ms > 0) seek(at_ms);
     return true;
   }
@@ -119,7 +144,9 @@ class File : public MediaFile {
   void seek(int ms) {
     AVStream* s = in_.f->streams[st_];
     int64_t t = av_rescale_q(ms, {1, 1000}, s->time_base) + (s->start_time == AV_NOPTS_VALUE ? 0 : s->start_time);
-    if (av_seek_frame(in_.f, st_, t, AVSEEK_FLAG_BACKWARD) < 0) return;
+    // Lossy formats need the frames before: MP3 borrows space from them, all of them overlap.
+    int64_t early = av_rescale_q(250, {1, 1000}, s->time_base);
+    if (av_seek_frame(in_.f, st_, std::max<int64_t>(0, t - early), AVSEEK_FLAG_BACKWARD) < 0) return;
     avcodec_flush_buffers(c_);
     want_ = t;
   }
@@ -175,6 +202,12 @@ class File : public MediaFile {
   void convert(PcmBlock& o) {
     int n = fr_->nb_samples, ch = fr_->ch_layout.nb_channels, from = 0;
     if (n <= 0 || ch < 1) return;
+    if (end_ > 0 && fr_->best_effort_timestamp != AV_NOPTS_VALUE) {
+      int64_t at = av_rescale_q(fr_->best_effort_timestamp - first_, in_.f->streams[st_]->time_base, {1, fr_->sample_rate});
+      int64_t e = av_rescale(end_, fr_->sample_rate, in_.f->streams[st_]->codecpar->sample_rate);
+      if (at >= e) return;
+      n = (int)std::min<int64_t>(n, e - at);
+    }
     if (want_ >= 0) {  // after a jump the file starts a little too early
       int64_t t = fr_->best_effort_timestamp;
       if (t != AV_NOPTS_VALUE) {
@@ -220,7 +253,7 @@ class File : public MediaFile {
   AVFrame* fr_ = nullptr;
   int st_ = -1, dur_ = 0, channels_ = 0;
   bool ended_ = false;
-  int64_t want_ = -1;
+  int64_t want_ = -1, first_ = 0, end_ = 0;
   int32_t gain_ = 1 << 28;
   std::vector<int> ml_, mr_;
 };

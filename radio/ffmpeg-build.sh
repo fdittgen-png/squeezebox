@@ -6,13 +6,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 prefix=$1; out=$(mkdir -p "$2" && cd "$2" && pwd); cpu=${3:-}
 decoders=alac,ape,wavpack,wmav1,wmav2,wmapro,wmalossless,wmavoice,flac,mp1,mp2,mp3,aac,vorbis,opus,tta,tak,mpc7,mpc8,shorten
 decoders=$decoders,dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,adpcm_ms,adpcm_ima_wav,adpcm_ima_qt,pcm_alaw,pcm_mulaw,pcm_u8,pcm_s8
-decoders=$decoders,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,mjpeg
-demuxers=aac,aiff,ape,asf,au,caf,dsf,flac,iff,matroska,mov,mp3,mpc,mpc8,ogg,shorten,tak,tta,w64,wav,wv
-parsers=aac,flac,mpegaudio,opus,tak,vorbis
+decoders=$decoders,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ac3,eac3,dca,mjpeg
+demuxers=aac,ac3,eac3,dts,aiff,ape,asf,au,caf,dsf,flac,iff,matroska,mov,mp3,mpc,mpc8,ogg,shorten,tak,tta,w64,wav,wv
+parsers=aac,ac3,dca,flac,mpegaudio,opus,tak,vorbis
 stamp="$(git -C "$here/third_party/ffmpeg" rev-parse HEAD) $cpu $decoders $demuxers $parsers"
 [ "$(cat "$out/stamp" 2>/dev/null)" = "$stamp" ] && exit 0
 set -- --prefix="$out" --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-network --disable-debug \
-  --disable-avdevice --disable-avfilter --disable-swscale --enable-decoder=$decoders --enable-demuxer=$demuxers --enable-parser=$parsers
+  --disable-avdevice --disable-avfilter --disable-swscale --enable-decoder=$decoders --enable-demuxer=$demuxers --enable-parser=$parsers --enable-protocol=file
 if [ -n "$prefix" ]; then set -- "$@" --enable-cross-compile --cross-prefix="$prefix" --arch=arm --target-os=linux --cpu="$cpu" --disable-neon --disable-thumb --extra-cflags="-marm -ffunction-sections -fdata-sections"
 else set -- "$@" --disable-x86asm; fi
 b=$out/build; rm -rf "$b"; mkdir -p "$b"; cd "$b"

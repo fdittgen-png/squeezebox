@@ -23,7 +23,7 @@ static int usage() {
        "  --no-services    no music server, AirPlay or BluOS\n"
        "  --syslog         log to the system log\n"
        "  --restore        set mixer and display back for the original software, and exit\n"
-       "  --script FILE    follow a list of commands: turn N, vol N, click KEY, hold KEY, wait MS, shot FILE, quit\n"
+       "  --script FILE    follow a list of commands: turn N, vol N, click KEY, hold KEY, choose TEXT, wait MS, shot FILE, quit\n"
        "                   Touch: tap X,Y, long X,Y, drag X,Y,X,Y, remote KEY\n"
        "  --play URL       start with this stream\n", device::kProgram, device::kProgram, device::kProgram);
   return 2;
@@ -71,6 +71,15 @@ static void script(App& a, const std::string& file) {
       a.input({Event::Press, k, 0, true}); a.input({Event::Click, k, 0, true});
     }
     else if (cmd == "tap" || cmd == "long" || cmd == "drag") finger(a, cmd, arg);
+    else if (cmd == "choose") {  // a line of the list, by its beginning
+      auto* l = dynamic_cast<ListScreen*>(a.top());
+      size_t i = 0;
+      while (l && i < l->rows.size() && l->rows[i].text.compare(0, arg.size(), arg)) i++;
+      if (!l || i == l->rows.size()) { logf("script: there is no \"%s\"", arg.c_str()); continue; }
+      auto ok = l->rows[i].ok;
+      l->select((int)i);
+      if (ok) ok();
+    }
     else if (cmd == "ring") a.ring(AlarmEntry());
     else if (cmd == "shot") { a.step(0); a.render(); a.canvas().save_ppm(arg); }
     if (cmd == "quit") break;
