@@ -35,6 +35,8 @@ jobs:
           cmake -B build-san -G Ninja -DSBRADIO_SANITIZE=ON
           ninja -C build-san sbradio tests
           build-san/tests
+          cp build/shairport-sync build-san/
+          sudo tests/e2e.sh build-san/sbradio
 
   device:
     name: Build for the Radio

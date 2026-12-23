@@ -1,5 +1,6 @@
 #include "hw.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <dirent.h>
 #include <fcntl.h>

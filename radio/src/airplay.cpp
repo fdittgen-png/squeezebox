@@ -106,7 +106,7 @@ void AirPlay::sound() {
     rest.append(b, n);
     size_t f = rest.size() / 4;
     pcm.resize(f * 2);
-    for (size_t i = 0; i < f * 2; i++) pcm[i] = (int16_t)((uint8_t)rest[2 * i] | rest[2 * i + 1] << 8) * 4096;
+    for (size_t i = 0; i < f * 2; i++) pcm[i] = (int16_t)((uint8_t)rest[2 * i] | (uint8_t)rest[2 * i + 1] << 8) * 4096;
     rest.erase(0, f * 4);
     // The phone's clock and the codec's are never quite the same. Once the queue has settled, keep it
     // there by making some blocks one sample shorter or longer.
