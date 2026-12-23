@@ -61,7 +61,8 @@ static void finger(App& a, const std::string& cmd, const std::string& arg) {
 static void script(App& a, const std::string& file) {
   std::ifstream f(file);
   std::string cmd, arg;
-  while (f >> cmd >> arg) {
+  while (f >> cmd && std::getline(f, arg)) {
+    arg = trim(arg);
     if (cmd == "turn") for (int n = atoi(arg.c_str()), d = n < 0 ? -1 : 1; n; n -= d) a.input({Event::Turn, Key::None, d});
     else if (cmd == "vol") a.input({Event::Volume, Key::None, atoi(arg.c_str())});
     else if (cmd == "click") { a.input({Event::Press, key_by_name(arg)}); a.input({Event::Click, key_by_name(arg)}); }
