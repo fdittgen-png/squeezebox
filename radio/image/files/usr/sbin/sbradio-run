@@ -4,7 +4,7 @@
 # itself should this script ever die. The program is restarted when it ends or stops responding. After three
 # failures in a row, or when the user asks for it, the original software takes this process over until the
 # next restart.
-NAME=$(basename "$0" -run)
+NAME=${0##*/}; NAME=${NAME%-run}
 BIN=${SB_BIN:-/usr/bin}
 SHARE=${SB_SHARE:-/usr/share/$NAME}
 DATA=${SB_DATA:-/etc/$NAME}
