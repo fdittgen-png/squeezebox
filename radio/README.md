@@ -92,7 +92,7 @@ And for the Touch (needs `ffmpeg` to make the music on the test card):
 ```
 export SBTOUCH_CARD=/tmp/card/mmcblk0p1; mkdir -p $SBTOUCH_CARD; python3 tests/card.py $SBTOUCH_CARD
 cmake -B build-touch -G Ninja -DSB_TOUCH=ON && ninja -C build-touch && build-touch/tests
-sudo -E tests/e2e.sh build-touch/sbtouch pictures
+sudo SBTOUCH_CARD="$SBTOUCH_CARD" tests/e2e.sh build-touch/sbtouch pictures
 ```
 
 ## Licences
