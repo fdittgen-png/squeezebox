@@ -321,7 +321,7 @@ void App::tick() {
   if (now - last_slow_ > 5000) { last_slow_ = now; slow_tick(); }
 }
 void App::slow_tick() {
-  write_file_atomic(cfg_.tmp + "/sbradio.alive", std::to_string(mono_ms()));  // the supervisor restarts us when this stops
+  write_file_atomic(cfg_.tmp + "/" + device::kProgram + ".alive", std::to_string(mono_ms()));  // the supervisor restarts us when this stops
   st_.flush();
   if (top() && top()->animated()) dirty_ = true;
   bool was = online_;

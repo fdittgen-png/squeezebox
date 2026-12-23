@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the Radio's software. The name and the commands are those of the original script, because other
+# Starts the software of the Radio or the Touch. The name and the commands are those of the original script, because other
 # parts of the system call it, and /etc/watchdog.conf watches the process in PIDFILE.
 PIDFILE=/var/run/squeezeplay.pid
 
@@ -19,7 +19,7 @@ case "$1" in
 		echo "Already running"
 		exit 1
 	fi
-	/usr/sbin/sbradio-run &
+	/usr/sbin/@NAME@-run &
 	echo $! > $PIDFILE
 	;;
     stop)

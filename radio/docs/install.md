@@ -9,7 +9,7 @@ Do the trial first.
 Nothing is written to the Radio's flash, except Wi-Fi settings if you change them during the trial.
 
 1. On the Radio: Settings, Advanced, Remote Login, on. The user is `root`, the password `1234` unless changed.
-2. On the computer: `./build-device.sh`, then `tools/try-on-radio.sh ADDRESS`.
+2. On the computer: `./build-device.sh`, then `tools/try-on-device.sh ADDRESS`.
 3. To end it, hold the power button until the Radio is off, and switch it on again.
 
 Please check: picture and its orientation, both knobs, all buttons, sound from loudspeaker and headphones,

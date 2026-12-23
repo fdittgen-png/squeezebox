@@ -15,7 +15,8 @@ endif()
 
 if(SBRADIO_DEVICE)
   if(SB_TOUCH)
-    add_compile_options(-mcpu=arm1136jf-s -marm -ffunction-sections -fdata-sections)
+    add_compile_options(-mcpu=arm1136jf-s -marm -fno-pie -ffunction-sections -fdata-sections)
+    add_link_options(-no-pie)  # faster, and nothing for the old kernel to get wrong
   else()
     add_compile_options(-mcpu=arm926ej-s -marm -ffunction-sections -fdata-sections)
   endif()

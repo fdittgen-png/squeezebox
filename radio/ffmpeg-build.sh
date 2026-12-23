@@ -9,11 +9,11 @@ decoders=$decoders,dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,adpcm_ms,ad
 decoders=$decoders,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,ac3,eac3,dca,mjpeg
 demuxers=aac,ac3,eac3,dts,aiff,ape,asf,au,caf,dsf,flac,iff,matroska,mov,mp3,mpc,mpc8,ogg,shorten,tak,tta,w64,wav,wv
 parsers=aac,ac3,dca,flac,mpegaudio,opus,tak,vorbis
-stamp="$(git -C "$here/third_party/ffmpeg" rev-parse HEAD) $cpu $decoders $demuxers $parsers"
+stamp="$(git -C "$here/third_party/ffmpeg" rev-parse HEAD) 2 $cpu $decoders $demuxers $parsers"
 [ "$(cat "$out/stamp" 2>/dev/null)" = "$stamp" ] && exit 0
 set -- --prefix="$out" --disable-everything --disable-autodetect --disable-programs --disable-doc --disable-network --disable-debug \
   --disable-avdevice --disable-avfilter --disable-swscale --enable-decoder=$decoders --enable-demuxer=$demuxers --enable-parser=$parsers --enable-protocol=file
-if [ -n "$prefix" ]; then set -- "$@" --enable-cross-compile --cross-prefix="$prefix" --arch=arm --target-os=linux --cpu="$cpu" --disable-neon --disable-thumb --extra-cflags="-marm -ffunction-sections -fdata-sections"
+if [ -n "$prefix" ]; then set -- "$@" --enable-cross-compile --cross-prefix="$prefix" --arch=arm --target-os=linux --cpu="$cpu" --disable-neon --disable-thumb --extra-cflags="-marm -fno-pie -ffunction-sections -fdata-sections"
 else set -- "$@" --disable-x86asm; fi
 b=$out/build; rm -rf "$b"; mkdir -p "$b"; cd "$b"
 "$here/third_party/ffmpeg/configure" "$@" > configure.log 2>&1 || { tail -30 configure.log ffbuild/config.log; exit 1; }
