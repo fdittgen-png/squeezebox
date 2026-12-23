@@ -1,4 +1,6 @@
-# Sound
+# Sound of the Squeezebox Radio
+
+For the Touch see [touch.md](touch.md#sound).
 
 **Path.** Decoder, resampler if needed, two seconds of queue, volume, loudspeaker processing, limiter, converter.
 The processor (ARM926) has no floating point unit, so all of it is integer: 32 bit samples with 24 dB of headroom

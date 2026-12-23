@@ -8,11 +8,12 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "device.h"
 #include "net.h"
 #include "process.h"
 
-static const char* kIf = "eth1";
-static const char* kCtrl = "/var/run/wpa_supplicant/eth1";
+static const char* kIf = device::kWifi;
+static const std::string kCtrl = std::string("/var/run/wpa_supplicant/") + device::kWifi;
 
 std::string Wifi::ask(const std::string& cmd, int timeout) {
   int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
@@ -22,7 +23,7 @@ std::string Wifi::ask(const std::string& cmd, int timeout) {
   sockaddr_un me{}, to{};
   me.sun_family = to.sun_family = AF_UNIX;
   snprintf(me.sun_path, sizeof me.sun_path, "/tmp/sbradio-wpa-%d-%d", (int)getpid(), serial++);
-  strncpy(to.sun_path, kCtrl, sizeof to.sun_path - 1);
+  strncpy(to.sun_path, kCtrl.c_str(), sizeof to.sun_path - 1);
   std::string r;
   unlink(me.sun_path);
   if (!bind(fd, (sockaddr*)&me, sizeof me) && !connect(fd, (sockaddr*)&to, sizeof to) && send(fd, cmd.data(), cmd.size(), 0) == (ssize_t)cmd.size()) {
@@ -123,7 +124,7 @@ std::string Wifi::edit_interfaces(const std::string& file, const std::string& if
 static std::string hex(const std::string& s) { std::string r; for (unsigned char c : s) r += strf("%02x", c); return r; }
 
 std::string Wifi::join(const Network& n, const std::string& pw) {
-  if (n.wpa3_only) return "This network only accepts WPA3, which the Radio's Wi-Fi hardware cannot do.";
+  if (n.wpa3_only) return strf("This network only accepts WPA3, which the %s's Wi-Fi hardware cannot do.", device::kShort);
   if (n.secure && !n.wep && !n.known && (pw.size() < 8 || pw.size() > 64)) return "A Wi-Fi password has at least 8 characters.";
   if (pw.find_first_of("\n\r") != std::string::npos) return "This password cannot be used.";
   std::string id, before;

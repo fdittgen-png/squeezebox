@@ -59,20 +59,20 @@ async function call(what, data) {
 const go = n => () => { page = n; draw(); };
 
 const steps = () => el('div', {class: 'card'},
-  p('On the Radio, switch on the way in for this app. This is needed once.'),
+  p('On the Squeezebox, switch on the way in for this app. This is needed once.'),
   el('ol', {},
-    el('li', {}, 'Make sure the Radio is on and in the same Wi-Fi or network as this computer.'),
-    el('li', {}, 'On the Radio, open Settings, then Advanced, then Remote Login.', el('br'),
+    el('li', {}, 'Make sure it is on and in the same Wi-Fi or network as this computer.'),
+    el('li', {}, 'Open Settings, then Advanced, then Remote Login.', el('br'),
       el('span', {class: 'soft'}, 'German: Einstellungen, Erweitert, Remote-Anmeldung. French: Paramètres, Avancé, Connexion à distance.')),
     el('li', {}, 'Tick Enable SSH. You do not need to write anything down.')),
-  p('This window goes on by itself as soon as the Radio can be reached.', 'soft'));
+  p('This window goes on by itself as soon as the Squeezebox can be reached.', 'soft'));
 
 function byHand() {
   const i = el('input', {placeholder: '192.168.1.23', 'aria-label': 'Address of the Squeezebox', id: 'addr'});
   const f = el('form', {class: 'row'}, i, button('Connect', null));
   f.addEventListener('submit', e => { e.preventDefault(); if (i.value.trim()) call('connect', {addr: i.value.trim()}); });
   return el('details', {}, el('summary', {}, 'It is not found'),
-    p('With Enable SSH ticked, the Radio shows its IP address on the same screen, four numbers with dots. Enter it here.', 'soft'), f);
+    p('With Enable SSH ticked, the Squeezebox shows its IP address on the same screen, four numbers with dots. Enter it here.', 'soft'), f);
 }
 
 function search() {
@@ -96,6 +96,8 @@ function password() {
     el('div', {class: 'row'}, button('Search again', () => call('leave'), 'text'))];
 }
 
+// How to call the device in a sentence
+const it = () => state.radio && state.radio.id === 'fab4' ? 'Touch' : 'Radio';
 const names = {try: 'Starting the trial', end: 'Ending the trial', install: 'Installing', back: 'Going back to the original software', report: 'Saving a report'};
 function working() {
   const j = state.job, known = j.total > 0;
@@ -104,7 +106,7 @@ function working() {
   return [el('h1', {}, names[j.name]),
     el('div', {class: known ? 'bar' : 'bar wait'}, bar),
     p(j.step + (known ? ', ' + Math.round(100 * j.done / j.total) + ' %' : '')),
-    (j.name === 'install' || j.name === 'back') && p('Please keep the Radio plugged in and leave this window open. It takes a few minutes.', 'soft')];
+    (j.name === 'install' || j.name === 'back') && p('Please keep the ' + it() + ' plugged in and leave this window open. It takes a few minutes.', 'soft')];
 }
 
 const device = () => el('div', {class: 'card'},
@@ -117,43 +119,50 @@ const foot = () => el('div', {class: 'row'}, button('Save a report', () => call(
 
 function failed() {
   return [el('h1', {}, 'That did not work'), p(state.job.error + '.', 'bad'),
-    state.job.name === 'install' && p('If the new software was not completely in place, the Radio still starts with the software it had.', 'soft'),
+    state.job.name === 'install' && p('If the new software was not completely in place, the ' + it() + ' still starts with the software it had.', 'soft'),
     el('div', {class: 'row'}, button('Continue', () => call('clear'), 'main'), state.job.name !== 'report' && button('Save a report', () => call('report')))];
 }
 
 function main() {
   const r = state.radio, j = state.job;
-  if (page === 'install') return [el('h1', {}, 'Install on this Radio?'),
-    p('The new software is written next to the old one, compared, and only then switched over. The old one stays on the Radio as a backup.'),
-    p('Nobody has installed this version on a real Radio before. Changing firmware can, in the worst case, leave a device that no longer starts. Run the trial first and install only if everything worked.'),
-    el('ul', {}, el('li', {}, 'Keep the Radio plugged in the whole time.'), el('li', {}, 'This computer needs the internet: it fetches about 20 MB of original parts.'),
+  if (page === 'install') return [el('h1', {}, 'Install on this ' + it() + '?'),
+    p('The new software is written next to the old one, compared, and only then switched over. The old one stays on the ' + it() + ' as a backup.'),
+    p('Nobody has installed this version on a real ' + it() + ' before. Changing firmware can, in the worst case, leave a device that no longer starts. Run the trial first and install only if everything worked.'),
+    el('ul', {}, el('li', {}, 'Keep the ' + it() + ' plugged in the whole time.'), el('li', {}, 'This computer needs the internet: it fetches about 20 MB of original parts.'),
       el('li', {}, 'Your Wi-Fi settings are kept.')),
     el('div', {class: 'row'}, button('Install', () => call('install'), 'main'), button('Cancel', go('')))];
   if (page === 'original') return [el('h1', {}, 'Back to the original software?'),
-    p('The Radio returns to the original software and restarts. Settings and presets of the new software stay stored, in case you come back.'),
+    p('The ' + it() + ' returns to the original software and restarts. Settings and presets of the new software stay stored, in case you come back.'),
     el('div', {class: 'row'}, button('Go back', () => call('original'), 'main'), button('Cancel', go('')))];
   if (j.result === 'report') return [el('h1', {}, 'The report is saved'), p(j.hint, 'path'),
-    p('It holds technical details of the Radio and its last messages, among them names of stations and devices in your network, but no passwords. Nothing was sent anywhere.', 'soft'),
+    p('It holds technical details of the ' + it() + ' and its last messages, among them names of stations and devices in your network, but no passwords. Nothing was sent anywhere.', 'soft'),
     el('div', {class: 'row'}, button('Done', () => call('clear'), 'main'))];
   if (r.trial) return [el('h1', {}, 'The trial is running'),
-    p('Nothing was installed. Take your time and try it on the Radio.'),
-    el('div', {class: 'card'}, el('ul', {},
-      el('li', {}, 'Is the picture clear and the right way up?'),
-      el('li', {}, 'Turn and press the big knob. Turn and press the volume knob.'),
-      el('li', {}, 'Choose Radio and play a station. Is the sound clean?'),
-      el('li', {}, 'Press every button once: the six presets, back, pause, previous, next, add, home, alarm.'),
-      el('li', {}, 'Plug in headphones, if you have some.'))),
+    p('Nothing was installed. Take your time and try it on the ' + it() + '.'),
+    el('div', {class: 'card'}, el('ul', {}, [
+      'Is the picture clear and the right way up?',
+      ...(it() === 'Touch' ? [
+        'Touch the tiles, scroll a list with your finger, hold a line.',
+        'Choose Radio and play a station. Is the sound clean at every socket that you use: analogue, optical, coaxial, USB?',
+        'Use the remote control: the arrows, the numbers, the volume.',
+        'Put in an SD card or a USB drive with music. It appears on the start screen as My music.',
+      ] : [
+        'Turn and press the big knob. Turn and press the volume knob.',
+        'Choose Radio and play a station. Is the sound clean?',
+        'Press every button once: the six presets, back, pause, previous, next, add, home, alarm.',
+        'Plug in headphones, if you have some.',
+      ])].map(t => el('li', {}, t)))),
     el('div', {class: 'row'}, button('It works, install it', go('install'), 'main'), button('End the trial', () => call('end'))),
     el('details', {}, el('summary', {}, 'Something is wrong'),
-      p('No sound, or only noise: start again with plainer sound output.'),
-      el('div', {class: 'row'}, button('Try with 16 bit sound', () => call('try16'))),
-      p('Anything else: save a report, and describe what you saw or heard. Unplugging the Radio, and its battery if it has one, always ends the trial.')),
+      it() === 'Radio' && p('No sound, or only noise: start again with plainer sound output.'),
+      it() === 'Radio' && el('div', {class: 'row'}, button('Try with 16 bit sound', () => call('try16'))),
+      p((it() === 'Radio' ? 'Anything else: save' : 'Save') + ' a report, and describe what you saw or heard. Unplugging the ' + it() + '' + (it() === 'Radio' ? ', and its battery if it has one,' : '') + ' always ends the trial.')),
     foot()];
-  const head = j.result === 'installed' ? [el('h1', {}, 'Installed'), p('The Radio has restarted with the new software.', 'good')]
-    : j.result === 'original' ? [el('h1', {}, 'The original software is back'), p('The Radio has restarted with it.', 'good')]
-    : j.result === 'ended' ? [el('h1', {}, 'The trial has ended'), p('The Radio has restarted with the software that is installed.', 'good')]
+  const head = j.result === 'installed' ? [el('h1', {}, 'Installed'), p('The ' + it() + ' has restarted with the new software.', 'good')]
+    : j.result === 'original' ? [el('h1', {}, 'The original software is back'), p('The ' + it() + ' has restarted with it.', 'good')]
+    : j.result === 'ended' ? [el('h1', {}, 'The trial has ended'), p('The ' + it() + ' has restarted with the software that is installed.', 'good')]
     : [el('h1', {}, r.ours ? 'Connected' : 'Try the new software'),
-       p(r.ours ? 'You can update the Radio or go back to the original software.' : 'The trial runs from the Radio\'s memory. Nothing is installed, and a restart brings everything back as it was.', 'soft')];
+       p(r.ours ? 'You can update the ' + it() + ' or go back to the original software.' : 'The trial runs from its memory. Nothing is installed, and a restart brings everything back as it was.', 'soft')];
   if (r.ours) return [...head, device(), el('div', {class: 'row'},
       r.ours !== r.offer && button('Update', go('install'), 'main'),
       r.ours === r.offer && p('This is the newest version that this app has.', 'soft')),

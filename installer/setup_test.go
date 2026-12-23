@@ -70,6 +70,9 @@ func TestDevices(t *testing.T) {
 	if d := deviceFor("Processor\t: ARM926EJ-S\n\nHardware\t: Logitech MX25 Baby Board\nRevision\t: 0007\n"); d == nil || d.ID != "baby" {
 		t.Error("the Radio is not recognised")
 	}
+	if d := deviceFor("Processor\t: ARMv6-compatible processor rev 1 (v6l)\n\nHardware\t: Logitech Fab4 Board\nRevision\t: 0005\n"); d == nil || d.ID != "fab4" {
+		t.Error("the Touch is not recognised")
+	}
 	if deviceFor("Hardware\t: BCM2835\n") != nil || deviceFor("model name : baby\n") != nil {
 		t.Error("something else is taken for a Squeezebox")
 	}

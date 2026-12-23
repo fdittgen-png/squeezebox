@@ -1,88 +1,66 @@
-# Squeezebox Touch Custom Firmware
+# Firmware for the Logitech Squeezebox Radio and Squeezebox Touch
 
-Custom firmware project for the Logitech Squeezebox Touch, extending the community firmware with modern streaming service integration and multi-protocol support.
+New software for two devices that Logitech no longer maintains: internet radio, Lyrion Music Server, AirPlay,
+BluOS, alarm, and on the Touch music from SD card and USB. It replaces the user interface and the player.
+Kernel, drivers and boot loader stay as they are, and the original software stays on the device as a fallback.
 
-> **Squeezebox Radio:** the firmware for the Radio is a separate program in [`radio/`](radio/README.md). The rest of this repository is about the Touch.
+| Squeezebox Radio | Squeezebox Touch |
+|---|---|
+| ![Screens of the Radio](radio/docs/screens.png) | ![Screens of the Touch](radio/docs/screens-touch.png) |
 
-## Goals
+## Status
 
-- Build on the existing [community firmware](https://github.com/ralph-irving/squeezeos) (SqueezeOS 9.0.1)
-- Add AirPlay receiver support (shairport-sync) for Apple Music and iOS streaming
-- Improve SqueezePlay UI for streaming service browsing via LMS plugins
-- Optionally add Snapcast client for Music Assistant compatibility
-- Optionally add UPnP/DLNA renderer capability
-- Explore BluOS API facade for BluOS controller app compatibility
+As of 23 December 2026. **Neither firmware has run on a real device yet.** The next step is the trial on a real
+Radio and a real Touch. It runs from memory and installs nothing.
 
-## Hardware Target
+| | Squeezebox Radio | Squeezebox Touch |
+|---|---|---|
+| Written | Yes | Yes |
+| Tested on a PC, with simulated stations, music server, BluOS player and phone | Yes | Yes |
+| Tests on an emulated processor of the same type | Yes | Yes, except network streams |
+| Start, screen and trial in an emulator, with the original system files | Yes, with the original kernel | Yes, with a newer kernel |
+| Installing, with the original flash tools on a simulated chip | Yes | Yes |
+| Going back to the original software, on a simulated chip | Yes | Yes |
+| Sound on the real converters and sockets | **Not tested** | **Not tested** |
+| Buttons, knobs, touch panel, sensors, Wi-Fi on the real device | **Not tested** | **Not tested** |
+| Starting after installation on the real device | **Not tested** | **Not tested** |
 
-| Component | Spec |
-|-----------|------|
-| Device | Logitech Squeezebox Touch (codename: fab4) |
-| CPU | Freescale i.MX35, ARM1136 (ARMv6), 533 MHz |
-| RAM | 128 MB DDR2 |
-| Storage | 128 MB NAND flash |
-| Display | 4.3" capacitive touchscreen, 480x272 |
-| DAC | AKM AK4420 (24-bit/96kHz, 192kHz via EDO) |
-| WiFi | Marvell 88W8686 (802.11a/b/g) |
-| Ethernet | 10/100 Base-T |
+What each of them does, and how it was checked in detail: [Radio](radio/README.md), [Touch](radio/docs/touch.md).
 
-## Architecture
+### Features
 
-```
-Server (LMS / Music Assistant)         Squeezebox Touch (Custom Firmware)
-+----------------------------------+    +----------------------------------+
-| LMS + Plugins:                   |    | SqueezePlay (native client)      |
-|   Spotty (Spotify)               |--->| AirPlay receiver (shairport-sync)|
-|   Tidal, Qobuz, Deezer          |    | Snapcast client (optional)       |
-|   YouTube, SoundCloud            |    | UPnP/DLNA renderer (optional)    |
-| Music Assistant (optional)       |    | BluOS API facade (optional)      |
-+----------------------------------+    +----------------------------------+
-```
+| | Radio | Touch |
+|---|---|---|
+| Internet radio with search, titles and logos | Yes | Yes |
+| Lyrion Music Server, Music Assistant | Yes | Yes |
+| AirPlay | Yes | Yes |
+| BluOS: control players and their services | Yes | Yes |
+| BluOS: join a group as a player | No, the protocol is not published | No |
+| Spotify, Amazon Music, YouTube Music | By AirPlay, BluOS or the music server | The same |
+| Alarm, sleep timer, presets, favourites | Yes | Yes |
+| Music and pictures from SD card and USB | The device has no socket | Yes |
+| Outputs | Loudspeaker, headphones | Analogue, optical, coaxial, USB converter |
 
-## Streaming Service Support
+Why the music services do not play on their own: [the reasons, with sources](radio/README.md#what-both-play).
 
-| Service | Method | Status |
-|---------|--------|--------|
-| Spotify | LMS Spotty plugin (server-side) | Planned |
-| Tidal | LMS plugin (server-side) | Planned |
-| Qobuz | LMS plugin (server-side) | Planned |
-| Deezer | LMS plugin (server-side) | Planned |
-| YouTube Music | LMS plugin (server-side) | Planned |
-| Apple Music | AirPlay receiver on Touch | Planned |
-| Amazon Music | No viable path currently | Blocked |
+## Install
 
-## Project Structure
+With one app for Windows, for both devices. It finds the device in the network, starts a trial that changes nothing,
+installs, and brings the original software back.
 
-```
-bluos-facade/       # BluOS API facade service
-firmware/           # Firmware build scripts and patches
-docs/               # Technical documentation
-```
+- **[Download](https://github.com/fdittgen-png/squeezebox/releases)**: SqueezeboxSetup.exe, under *Assets* of the newest preview. It appears there when this version is merged.
+- **[How to install](radio/docs/install.md)**, and how to go back
 
-## Key References
+## What is where
 
-- [SqueezeOS source](https://github.com/ralph-irving/squeezeos)
-- [SqueezePlay UI source](https://github.com/ralph-irving/squeezeos-squeezeplay)
-- [Community firmware releases](https://sourceforge.net/projects/lmsclients/files/squeezeos/)
-- [SqueezeOS build instructions](https://wiki.lyrion.org/index.php/SqueezeOS_Build_Instructions)
-- [shairport-sync](https://github.com/mikebrady/shairport-sync)
-- [BluOS Custom Integration API](https://bluos.io/wp-content/uploads/2025/06/BluOS-Custom-Integration-API_v1.7.pdf)
-- [LSDP protocol (Rust)](https://github.com/coral/lsdp)
-- [Lyrion community forums](https://forums.lyrion.org/)
+| Folder | Contents |
+|---|---|
+| [`radio/`](radio/README.md) | The firmware for both devices (C++), its tests and image scripts |
+| `installer/` | The setup app (Go) |
+| `tools/`, `build/`, `tests/`, [`docs/`](docs) | An earlier attempt for the Touch, in Python, built around the original software. The firmware above does not use it, and its guides do not apply to it |
 
-## Documentation
+## Licence
 
-- **[User Guide](docs/USER_GUIDE.md) — Complete guide to installing and using the firmware**
-- [Build Guide](docs/BUILD.md) — Building the firmware from source
-- [Installation Guide](docs/INSTALL.md) — Installing firmware on the Squeezebox Touch
-- [Service Configuration](docs/SERVICES.md) — Configuring AirPlay, BluOS, Snapcast, DLNA
-- [Configuration](docs/CONFIGURATION.md) — Environment variables and runtime settings
-- [Developer Guide](docs/DEVELOPMENT.md) — Development workflows and contributing
-- [RedBoot Bootloader](docs/REDBOOT.md) — Bootloader documentation and recovery
-- [Third-Party Licenses](docs/LICENSES.md) — License audit and compliance
-
-## License
-
-MIT License. See [LICENSE](LICENSE) for details.
-
-Third-party components carry their own licenses. See [docs/LICENSES.md](docs/LICENSES.md) for a full audit.
+The sources are under the MIT licence, see [LICENSE](LICENSE). The finished programs also contain software of others and
+are, as a whole, under the GPL, version 2 or later: [list of all parts](radio/README.md#licences). Finished firmware images
+contain files of Logitech and must not be passed on. The setup app therefore puts them together on your computer.

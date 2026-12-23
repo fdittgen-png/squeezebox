@@ -1,32 +1,21 @@
-// The audio engine: one real-time thread that takes stereo samples from a queue, applies volume, limiter
-// and loudspeaker processing, and feeds the codec. It also owns the headphone/speaker switch, because the
-// order of that switch protects the tweeter.
+// The audio engine: a queue of stereo samples and one real-time thread that carries them to the device's
+// output (sink.h), which applies the volume and feeds the converters.
 #pragma once
 #include <condition_variable>
 #include <deque>
 #include <mutex>
 #include <thread>
 
-#include "alsa.h"
 #include "dsp.h"
+#include "sink.h"
 #include "util.h"
-
-struct AudioConfig {
-  std::string pcm = "/dev/snd/pcmC0D0p", capture = "/dev/snd/pcmC0D0c", ctl = "/dev/snd/controlC0";
-  std::string wav;  // tests: write the converter's input to this file instead of a device
-  int bits = 24;
-};
-
-double volume_db(int volume);        // 1..100, 100 is 0 dB
-int volume_from_db(double db);
 
 class Audio {
  public:
-  explicit Audio(const AudioConfig& c) : cfg_(c) {}
+  explicit Audio(const AudioConfig& c) : cfg_(c), sink_(Sink::make(c)) {}
   ~Audio() { stop(); }
   void start();
   void stop();
-  static void restore(const AudioConfig& c);  // the mixer as the original software expects it
 
   // Producer side. A new begin() takes the output over: everything queued by the previous owner is thrown
   // away unless `gapless`, and further write() calls of the previous owner return false.
@@ -43,35 +32,32 @@ class Audio {
   int queued_ms();
   bool owns(uint32_t owner) const { return owner_ == owner; }
 
-  void set_volume(int v) { volume_ = v; }
-  void set_mute(bool m) { mute_ = m; }
-  void set_track_gain_db(double db) { track_db_ = (int)(db * 100); }
-  bool headphones() const { return hp_; }
-  bool line_in() const { return linein_; }
+  void set_volume(int v) { sink_->volume = v; }
+  void set_mute(bool m) { sink_->mute = m; }
+  void set_track_gain_db(double db) { sink_->track_db = (int)(db * 100); }
+  bool headphones() const { return sink_->headphones; }
+  bool line_in() const { return sink_->line_in; }
+  int rate_for(int in_rate) const { return sink_->rate_for(in_rate); }
+  Sink& sink() { return *sink_; }
   int underruns() const { return dry_; }  // times the queue ran empty in the middle of a stream
   bool waiting() const { return hold_; }
-  int xruns() const { return xruns_; }
-  int bits() const { return cfg_.bits; }
+  int xruns() const { return sink_->xruns; }
+  int bits() const { return sink_->bits; }
   // Peak of the last block, 0..32767: lets the alarm notice that it is not being heard.
-  int level() const { return level_; }
+  int level() const { return sink_->level; }
   const AudioConfig& config() const { return cfg_; }
   std::function<void()> on_jack;
 
  private:
   void run();
-  void watch_jacks();
   bool open_out(int rate);
   void close_out();
-  void apply_volume(bool force);
   void emit(int32_t* lr, int frames);
 
   AudioConfig cfg_;
-  Mixer mix_;
-  Pcm out_;
-  FILE* wav_ = nullptr;
+  std::unique_ptr<Sink> sink_;
   std::thread th_, jacks_;
-  std::atomic<bool> stop_{false}, mute_{false}, hp_{false}, linein_{false}, paused_{false};
-  std::atomic<int> volume_{30}, track_db_{0}, xruns_{0}, level_{0};
+  std::atomic<bool> stop_{false}, paused_{false};
   std::atomic<uint32_t> owner_{0};
 
   std::mutex m_;
@@ -90,12 +76,6 @@ class Audio {
 
   // audio thread only
   int out_rate_ = 0;
-  bool out_hp_ = false;
-  int ana_ = -1;
-  dsp::Gain gain_;
-  dsp::Limiter hp_lim_;
-  dsp::Speaker spk_;
-  dsp::To16 to16_;
   std::vector<int32_t> tmp_;
   std::atomic<int> delay_{0};
 };

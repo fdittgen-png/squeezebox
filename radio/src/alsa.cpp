@@ -25,41 +25,81 @@ static void fix(snd_pcm_hw_params& p, int k, unsigned v) {
   i.integer = 1;
 }
 
-bool Pcm::open(const char* dev, bool capture, int rate, int bits, int period, int buffer) {
+static void any(snd_pcm_hw_params& hw) {
+  memset(&hw, 0, sizeof hw);
+  for (auto& m : hw.masks) memset(&m, 0xFF, sizeof m);
+  for (auto& i : hw.intervals) { i.min = 0; i.max = ~0u; }
+  hw.rmask = hw.info = ~0u;
+}
+static unsigned kernel_format(SampleFormat f) {
+  return (unsigned)(f == SampleFormat::S16 ? SNDRV_PCM_FORMAT_S16_LE : f == SampleFormat::S24 ? SNDRV_PCM_FORMAT_S24_LE
+                    : f == SampleFormat::S24_3 ? SNDRV_PCM_FORMAT_S24_3LE : SNDRV_PCM_FORMAT_S32_LE);
+}
+bool Pcm::probe(const char* dev, Caps& out) {
+  out = Caps();
+  int fd = ::open(dev, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return false;
+  auto fits = [&](SampleFormat f, int rate) {
+    snd_pcm_hw_params hw;
+    any(hw);
+    only(hw, SNDRV_PCM_HW_PARAM_ACCESS, (unsigned)SNDRV_PCM_ACCESS_RW_INTERLEAVED);
+    only(hw, SNDRV_PCM_HW_PARAM_FORMAT, kernel_format(f));
+    fix(hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2);
+    if (rate) fix(hw, SNDRV_PCM_HW_PARAM_RATE, rate);
+    return ioctl(fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw) >= 0;
+  };
+  for (SampleFormat f : {SampleFormat::S32, SampleFormat::S24, SampleFormat::S24_3, SampleFormat::S16}) if (fits(f, 0)) out.formats.push_back(f);
+  if (!out.formats.empty())
+    for (int r : {32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000}) if (fits(out.formats[0], r)) out.rates.push_back(r);
+  ::close(fd);
+  return !out.rates.empty();
+}
+
+bool Pcm::open(const char* dev, bool capture, int rate, SampleFormat format, int period, int buffer) {
   close();
   cap_ = capture;
   fd_ = ::open(dev, (capture ? O_RDONLY : O_WRONLY) | O_CLOEXEC);
   if (fd_ < 0) { logf("alsa: %s: %s", dev, strerror(errno)); return false; }
-  snd_pcm_hw_params hw{};
-  for (auto& m : hw.masks) memset(&m, 0xFF, sizeof m);
-  for (auto& i : hw.intervals) { i.min = 0; i.max = ~0u; }
-  hw.rmask = hw.info = ~0u;
+  snd_pcm_hw_params hw;
+  any(hw);
   only(hw, SNDRV_PCM_HW_PARAM_ACCESS, (unsigned)SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-  only(hw, SNDRV_PCM_HW_PARAM_FORMAT, (unsigned)(bits == 24 ? SNDRV_PCM_FORMAT_S24_LE : SNDRV_PCM_FORMAT_S16_LE));
+  only(hw, SNDRV_PCM_HW_PARAM_FORMAT, kernel_format(format));
   only(hw, SNDRV_PCM_HW_PARAM_SUBFORMAT, (unsigned)SNDRV_PCM_SUBFORMAT_STD);
   fix(hw, SNDRV_PCM_HW_PARAM_CHANNELS, 2);
   fix(hw, SNDRV_PCM_HW_PARAM_RATE, rate);
   fix(hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, period);
   fix(hw, SNDRV_PCM_HW_PARAM_BUFFER_SIZE, buffer);
-  frame_ = bits == 24 ? 8 : 4;
+  frame_ = 2 * sample_bytes(format);
+  period_ = period;
+  buffer_ = buffer;
   if (ioctl(fd_, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) < 0) {
-    logf("alsa: %s does not take %d Hz, %d bit: %s", dev, rate, bits, strerror(errno));
+    logf("alsa: %s does not take %d Hz, format %u: %s", dev, rate, kernel_format(format), strerror(errno));
     close();
     return false;
   }
-  snd_pcm_sw_params sw{};
-  sw.period_step = 1;
-  sw.avail_min = period;
-  sw.start_threshold = capture ? 1 : buffer - period;
-  sw.stop_threshold = buffer;
-  sw.boundary = buffer;
-  while (sw.boundary * 2 <= 0x7FFFFFFFul - buffer) sw.boundary *= 2;
-  if (ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) < 0 || ioctl(fd_, SNDRV_PCM_IOCTL_PREPARE) < 0) {
+  if (!software(false) || ioctl(fd_, SNDRV_PCM_IOCTL_PREPARE) < 0) {
     logf("alsa: %s: %s", dev, strerror(errno));
     close();
     return false;
   }
   return true;
+}
+bool Pcm::software(bool wait) {
+  snd_pcm_sw_params sw{};
+  sw.period_step = 1;
+  sw.avail_min = period_;
+  sw.start_threshold = cap_ ? 1 : buffer_ - period_;
+  sw.stop_threshold = buffer_;
+  sw.boundary = buffer_;
+  while (sw.boundary * 2 <= 0x7FFFFFFFul - buffer_) sw.boundary *= 2;
+  if (wait) sw.start_threshold = sw.boundary;
+  return ioctl(fd_, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) >= 0;
+}
+bool Pcm::link(Pcm& leader) {
+  if (fd_ < 0 || leader.fd_ < 0 || ioctl(leader.fd_, SNDRV_PCM_IOCTL_LINK, fd_) < 0) return false;
+  if (software(true)) return true;
+  ioctl(fd_, SNDRV_PCM_IOCTL_UNLINK);
+  return false;
 }
 void Pcm::close() {
   if (fd_ >= 0) ::close(fd_);

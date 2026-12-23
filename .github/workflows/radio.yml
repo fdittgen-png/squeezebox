@@ -1,4 +1,4 @@
-name: Squeezebox Radio
+name: Squeezebox Radio and Touch
 
 on:
   push:
@@ -16,8 +16,16 @@ defaults:
 
 jobs:
   test:
-    name: Tests on a PC
+    name: Tests on a PC (${{ matrix.device }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: radio, program: sbradio, touch: "OFF" }
+          - { device: touch, program: sbtouch, touch: "ON" }
+    env:
+      SBTOUCH_CARD: ${{ github.workspace }}/radio/build/media/mmcblk0p1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -26,40 +34,60 @@ jobs:
           key: radio-deps-${{ hashFiles('radio/fetch-deps.sh') }}
       - run: sudo apt-get update && sudo apt-get install -y ninja-build autoconf automake libtool iproute2
       - run: ./fetch-deps.sh
-      - run: cmake -B build -G Ninja && ninja -C build
+      - run: cmake -B build -G Ninja -DSB_TOUCH=${{ matrix.touch }} && ninja -C build
+      - name: Test card
+        if: matrix.device == 'touch'
+        run: |
+          sudo apt-get install -y ffmpeg
+          mkdir -p "$SBTOUCH_CARD"
+          python3 tests/card.py "$SBTOUCH_CARD"
       - run: build/tests
       - run: ./airplay-build.sh "" build/third_party/mbedtls "$PWD/build/shairport-sync"
-      - run: sudo tests/e2e.sh build/sbradio
+      - run: sudo SBTOUCH_CARD="$SBTOUCH_CARD" tests/e2e.sh build/${{ matrix.program }}
       - name: Memory checks
         run: |
-          cmake -B build-san -G Ninja -DSBRADIO_SANITIZE=ON
-          ninja -C build-san sbradio tests
+          cmake -B build-san -G Ninja -DSBRADIO_SANITIZE=ON -DSB_TOUCH=${{ matrix.touch }}
+          ninja -C build-san ${{ matrix.program }} tests
           build-san/tests
           cp build/shairport-sync build-san/
-          sudo tests/e2e.sh build-san/sbradio
+          sudo SBTOUCH_CARD="$SBTOUCH_CARD" tests/e2e.sh build-san/${{ matrix.program }}
 
   device:
-    name: Build for the Radio
+    name: Build for the ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: radio, name: Radio, cpu: arm926, build: build-device }
+          - { device: touch, name: Touch, cpu: arm1136, build: build-device-touch }
+    env:
+      SBTOUCH_CARD: ${{ github.workspace }}/radio/build/media/mmcblk0p1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
         with:
           path: radio/third_party
           key: radio-deps-${{ hashFiles('radio/fetch-deps.sh') }}
-      - run: ./build-device.sh
-      - name: Tests on an emulated ARM926
+      - run: ./build-device.sh ${{ matrix.device }}
+      - name: Test card
+        if: matrix.device == 'touch'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          mkdir -p "$SBTOUCH_CARD"
+          python3 tests/card.py "$SBTOUCH_CARD"
+      - name: Tests on an emulated ${{ matrix.cpu }}
         run: |
           sudo apt-get update && sudo apt-get install -y qemu-user
           sudo ln -s "$PWD" /work
-          qemu-arm -cpu arm926 build-device/tests
+          qemu-arm -cpu ${{ matrix.cpu }} ${{ matrix.build }}/tests
       - uses: actions/upload-artifact@v4  # for the setup app
         with:
-          name: radio-programs
+          name: programs-${{ matrix.device }}
           retention-days: 5
           path: |
-            radio/out/sbradio
-            radio/out/shairport-sync
+            radio/out/**/sb*
+            radio/out/**/shairport-sync
             radio/third_party/certifi/certifi/cacert.pem
 
   setup:
@@ -74,7 +102,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: radio-programs
+          pattern: programs-*
+          merge-multiple: true
           path: radio
       - uses: actions/setup-go@v5
         with:
@@ -91,7 +120,7 @@ jobs:
           for i in 1 2 3 4 5 6 7 8 9; do sleep 5; curl -sf "${url}state" > state.json; grep -q '"scans":[1-9]' state.json && break; done
           cat state.json
           grep -q '"scans":[1-9]' state.json
-          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/installer/out/SqueezeboxSetup.exe" -image baby && ls -l custom.baby.*
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/installer/out/SqueezeboxSetup.exe" -image baby && "$GITHUB_WORKSPACE/installer/out/SqueezeboxSetup.exe" -image fab4 && ls -l custom.*
       - name: The window opens
         shell: pwsh
         run: |
@@ -108,7 +137,7 @@ jobs:
         if: always()
         with:
           name: setup-app
-          retention-days: 5
+          retention-days: 30
           path: |
             installer/out/SqueezeboxSetup.exe
             ${{ runner.temp }}/window.png
@@ -134,5 +163,5 @@ jobs:
           v=$(sed -n 's/^#define SBRADIO_VERSION "\(.*\)"/\1/p' radio/src/app.h)
           exe=$(find app -name SqueezeboxSetup.exe)
           gh release view "setup-$v" > /dev/null 2>&1 && exit 0
-          gh release create "setup-$v" "$exe" --title "Squeezebox Setup $v" --target "$GITHUB_SHA" \
-            --notes "Tries, installs and removes the new software on a Squeezebox Radio. How to use it: radio/docs/install.md. Licences and sources: radio/README.md."
+          gh release create "setup-$v" "$exe" --prerelease --title "Squeezebox Setup $v (not yet tested on real devices)" --target "$GITHUB_SHA" \
+            --notes "Tries, installs and removes the new software on a Squeezebox Radio or Touch. The software has only run on a PC and in emulators so far, not on a real device: start with the trial, which installs nothing. How to use it: radio/docs/install.md. Licences and sources: radio/README.md."

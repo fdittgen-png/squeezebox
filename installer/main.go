@@ -35,6 +35,7 @@ type Job struct {
 }
 
 type RadioView struct {
+	ID      string `json:"id"`
 	Addr    string `json:"addr"`
 	Name    string `json:"name"`
 	Version string `json:"version"`
@@ -73,7 +74,7 @@ func (a *App) use(r *Radio) {
 		}
 		a.radio, a.view = r, nil
 		if r != nil {
-			a.view = &RadioView{r.Addr, r.Dev.Name, r.Version, r.Ours, ourVersion(r.Dev), r.Trial}
+			a.view = &RadioView{r.Dev.ID, r.Addr, r.Dev.Name, r.Version, r.Ours, ourVersion(r.Dev), r.Trial}
 			a.addr, a.ask = "", false
 		}
 	})

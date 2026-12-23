@@ -12,6 +12,9 @@
 #include <unistd.h>
 
 #include "process.h"
+#if SB_TOUCH
+#include "sink_touch.h"
+#endif
 
 namespace {
 constexpr int kIdleMenuMs = 30000;      // menus give way to what is playing
@@ -82,6 +85,15 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
   if (!cv_.load_fonts(cfg_.share + "/fonts")) logf("ui: fonts missing in %s", cfg_.share.c_str());
   last_input_ = mono_ms();
   load_alarms();
+#if SB_TOUCH
+  setup_outputs();
+  audio_.on_jack = [this] {
+    post([this] {
+      std::string u = usb_output(audio_.sink());
+      toast(u.empty() ? "Sound goes to the built-in outputs" : "Sound goes to " + u, u.empty() ? Icon::Speaker : Icon::Usb);
+    });
+  };
+#else
   audio_.on_jack = [this] {
     post([this] {
       bool h = audio_.headphones();
@@ -98,6 +110,7 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
       refresh_home();
     });
   };
+#endif
   audio_.start();
   hp_ = audio_.headphones();
   vol_ = st_.geti(hp_ ? "vol_hp" : "vol", hp_ ? 20 : 30);
@@ -175,6 +188,9 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
     blu_->on_players = [this] { post([this] { dirty_ = true; refresh_home(); }); };
     blu_->start(s, true);
   }
+#if SB_TOUCH
+  start_library();
+#endif
   publish();
   home();
   if (st_.get("country").empty()) first_run();
@@ -188,6 +204,12 @@ App::~App() {
     jobs_.clear();
   }
   jcv_.notify_all();
+#if SB_TOUCH
+  save_queue();
+  beeper_.reset();
+  local_.reset();
+  if (lib_) lib_->stop();
+#endif
   follow_.reset();
   slim_.reset();
   if (air_) air_->stop();
@@ -199,9 +221,9 @@ App::~App() {
   while (trash_) sleep_ms(10);
   audio_.stop();
 }
-std::string App::name() { return st_.get("name", "Squeezebox Radio"); }
+std::string App::name() { return st_.get("name", device::kName); }
 std::string App::mac() {
-  for (const char* f : {"/sys/class/net/eth0/address", "/sys/class/net/eth1/address"}) {
+  for (auto& f : {std::string("/sys/class/net/eth0/address"), strf("/sys/class/net/%s/address", device::kWifi)}) {
     std::string m = trim(read_file(f, 64));
     if (m.size() == 17 && m != "00:00:00:00:00:00") return m;
   }
@@ -233,6 +255,7 @@ void App::step(int max_wait) {
   std::deque<std::function<void()>> q;
   {
     std::unique_lock<std::mutex> l(qm_);
+    if (top() && top()->animated()) max_wait = (int)std::min<int64_t>(max_wait, std::max<int64_t>(0, last_frame_ + device::kFrameMs - mono_ms()));
     if (q_.empty()) qcv_.wait_for(l, std::chrono::milliseconds(max_wait), [&] { return !q_.empty(); });
     q.swap(q_);
   }
@@ -241,7 +264,7 @@ void App::step(int max_wait) {
   if (now - last_tick_ >= 200) { last_tick_ = now; tick(); }
   bool moving = top() && top()->animated();
   if ((toast_until_ && now > toast_until_) || (vol_until_ && now > vol_until_)) { toast_until_ = now > toast_until_ ? 0 : toast_until_; vol_until_ = now > vol_until_ ? 0 : vol_until_; dirty_ = true; }
-  if (dirty_ || (moving && now - last_frame_ >= 60)) {
+  if (dirty_ || (moving && now - last_frame_ >= device::kFrameMs)) {
     dirty_ = false;
     last_frame_ = now;
     render();
@@ -287,6 +310,9 @@ void App::tick() {
       publish();
     }
   }
+#if SB_TOUCH
+  local_tick();
+#endif
   if (lms_ip_.size() && now - lms_at_ > (mode_ == Mode::Server ? 1500 : 15000)) poll_server();
   if (now - last_input_ > kIdleMenuMs && top() && !top()->keep() && !ringing_) {
     if (!st_.get("country").empty()) { stack_.resize(1); refresh_home(); show_now(); }
@@ -295,7 +321,7 @@ void App::tick() {
   if (now - last_slow_ > 5000) { last_slow_ = now; slow_tick(); }
 }
 void App::slow_tick() {
-  write_file_atomic(cfg_.tmp + "/sbradio.alive", std::to_string(mono_ms()));  // the supervisor restarts us when this stops
+  write_file_atomic(cfg_.tmp + "/" + device::kProgram + ".alive", std::to_string(mono_ms()));  // the supervisor restarts us when this stops
   st_.flush();
   if (top() && top()->animated()) dirty_ = true;
   bool was = online_;
@@ -374,11 +400,13 @@ void App::light() {
 
 // ---- Screens ----
 void App::push(std::shared_ptr<Screen> s) {
+  forget_touch();
   s->shown = mono_ms();
   stack_.push_back(std::move(s));
   dirty_ = true;
 }
 void App::back() {
+  forget_touch();
   if (stack_.size() > 1) stack_.pop_back();
   else { show_now(); return; }
   refresh_home();
@@ -415,16 +443,24 @@ const Image* App::image(const std::string& url, int size) {
   std::string key = std::to_string(size) + url;
   for (auto i = pics_.begin(); i != pics_.end(); ++i)
     if (i->key == key) { pics_.splice(pics_.begin(), pics_, i); return i->done ? &pics_.front().im : nullptr; }
-  pics_.push_front({key, Image(), false});
-  while (pics_.size() > 40) pics_.pop_back();
+  auto wanted = std::make_shared<std::atomic<bool>>(true);
+  pics_.push_front({key, Image(), false, wanted});
+  while (pics_.size() > (device::kTouch ? 80 : 40)) { *pics_.back().wanted = false; pics_.pop_back(); }  // scrolled past: not worth loading
   std::string air = starts_with(url, "airplay:") ? air_->info().art : "";
-  async([this, url, key, size, air]() -> std::function<void()> {
+  async([this, url, key, size, air, wanted]() -> std::function<void()> {
+    if (!*wanted) return nullptr;
     std::string b = air;
     HttpOpts o;
     o.verify = false;
     o.timeout_ms = 8000;
+#if SB_TOUCH
+    if (starts_with(url, "cover:")) b = cover_data(url);
+    else if (b.empty() && !http_fetch(url, b, o, 6 << 20)) b.clear();
+    Image im = decode_picture(b, size, size);
+#else
     if (b.empty() && !http_fetch(url, b, o, 3 << 20)) b.clear();
     Image im = Image::decode(b, size);
+#endif
     return [this, key, im] { for (auto& p : pics_) if (p.key == key) { p.im = im; p.done = true; dirty_ = true; } };
   });
   return nullptr;
@@ -432,6 +468,12 @@ const Image* App::image(const std::string& url, int size) {
 void App::render() {
   cv_.no_clip();
   cv_.clear(theme::bg);
+#if SB_TOUCH
+  hots_.clear();
+  if (top()) top()->draw(cv_, *this);
+  draw_overlay();
+  if (cfg_.hardware) disp_.show(cv_.pixels());
+#else
   if (top()) top()->draw(cv_, *this);
   int64_t now = mono_ms();
   if (vol_until_ > now) {
@@ -451,11 +493,15 @@ void App::render() {
     for (size_t i = 0; i < l.size(); i++) cv_.text(66, 230 - h + 26 + 20 * (int)i, l[i], 16, theme::text, true, 228);
   }
   if (cfg_.hardware) disp_.show(cv_.pixels());
+#endif
 }
 
 // ---- Buttons ----
 void App::input(const Event& e0) {
   Event e = e0;
+#if SB_TOUCH
+  if (before_input(e)) return;
+#endif
   last_input_ = mono_ms();
   dirty_ = true;
   if (e.type == Event::Click && (e.key == Key::VolUp || e.key == Key::VolDown)) { e.type = Event::Volume; e.delta = e.key == Key::VolUp ? 1 : -1; }
@@ -494,8 +540,9 @@ void App::input(const Event& e0) {
   if (top() && top()->event(e, *this)) return;
   if (transport(e)) return;
   if (e.type == Event::Turn) { back(); return; }
-  // Held long enough: really off, also without battery. Power switches on again.
-  if (e.type == Event::Hold && e.key == Key::Power && cfg_.hardware) {
+  // Held long enough: really off, also without battery. Power switches on again. The Touch has no button that
+  // could do that.
+  if (!device::kTouch && e.type == Event::Hold && e.key == Key::Power && cfg_.hardware) {
     push(std::make_shared<NoteScreen>("Switching off", "The Radio shuts down. Press the power button to start it again.", Icon::Bolt));
     render();
     st_.flush();
@@ -535,6 +582,9 @@ bool App::transport(const Event& e) {
       bool nx = e.key == Key::Next;
       if (mode_ == Mode::Server) server_cmd({"button", nx ? "jump_fwd" : "jump_rew"});
       else if (mode_ == Mode::Blu) blu_cmd(nx ? "/Skip" : "/Back");
+#if SB_TOUCH
+      else if (mode_ == Mode::Local) { local_->step(nx ? 1 : -1); publish(); }
+#endif
       else if (mode_ == Mode::AirPlay) async([this, nx]() -> std::function<void()> { air_->remote(nx ? "nextitem" : "previtem"); return nullptr; });
       else {
         // For radio: step through the favourites, or the presets when there are none.
@@ -610,6 +660,9 @@ void App::take(Mode m) {
   if (radio_) { trash(radio_); radio_.reset(); }
   if (linein_) { trash(linein_); linein_.reset(); }
   if (tone_) { trash(tone_); tone_.reset(); }
+#if SB_TOUCH
+  if (old == Mode::Local && m != Mode::Local) { save_queue(); local_->stop(); }
+#endif
   if (m != Mode::Blu && follow_) { trash(follow_); follow_.reset(); }
   if (old == Mode::Server && m != Mode::Server) {
     server_block_ = mono_ms() + 4000;  // until the server has understood that it should stop
@@ -643,6 +696,7 @@ void App::play_station(const Station& s) {
   };
   p->track.reset(new Track(audio_, [p]() -> std::unique_ptr<Decoder> { std::string h = p->stream.hint(); return p->stream.state() == NetStream::Failed ? nullptr : make_decoder(p->stream, h); }, o));
   st_.set("last", s.dump());
+  if (device::kTouch) st_.set("source", "radio");
   remember(s);
   if (!s.uuid.empty()) async([this, s]() -> std::function<void()> { dir_.clicked(s.uuid); return nullptr; });
   show_now();
@@ -670,7 +724,15 @@ void App::toggle() {
     case Mode::Blu: blu_cmd(blu_st_.playing() ? "/Pause" : "/Play"); break;
     case Mode::AirPlay: async([this]() -> std::function<void()> { air_->remote("playpause"); return nullptr; }); break;
     case Mode::LineIn: stop(); break;
+    case Mode::Local:
+#if SB_TOUCH
+      local_toggle();
+#endif
+      break;
     case Mode::None:
+#if SB_TOUCH
+      if (st_.get("source") == "local" && local_ && local_->song()) { take(Mode::Local); local_toggle(); break; }
+#endif
       if (!station_.url.empty()) play_station(station_);
       else home();
   }
@@ -679,13 +741,18 @@ void App::toggle() {
 void App::recall(int n) {
   std::string p = st_.get("preset" + std::to_string(n));
   size_t bar = p.find('|');
-  if (p.empty()) { toast(strf("Preset %d is free. Hold the button to save what is playing.", n), Icon::Star); return; }
+  if (p.empty()) { toast(device::kTouch ? strf("Key %d is free. Hold it to save what is playing.", n) : strf("Preset %d is free. Hold the button to save what is playing.", n), Icon::Star); return; }
   std::string kind = p.substr(0, bar), v = p.substr(bar + 1);
   if (kind == "radio") play_station(Station::load(v));
   else if (kind == "server") {
     auto f = split(v, '|');
     if (lms_ip_.empty()) { toast("The music server is not there"); return; }
     if (f.size() > 1) { server_block_ = 0; take(Mode::Server); server_cmd({"playlist", "play", url_decode(f[1]), url_decode(f[0])}); }
+#if SB_TOUCH
+  } else if (kind == "local") {
+    auto f = split(v, '|');
+    if (f.size() > 1) play_preset_local(url_decode(f[1]));
+#endif
   } else if (kind == "blu") {
     auto f = split(v, '|');
     if (f.size() < 4) return;
@@ -699,6 +766,9 @@ void App::save_preset(int n) {
   std::string v, nm;
   if (mode_ == Mode::Radio) { v = "radio|" + station_.dump(); nm = station_.name; }
   else if (mode_ == Mode::Server && !lms_url_.empty()) { nm = lms_now_.title; v = "server|" + url_encode(nm) + "|" + url_encode(lms_url_); }
+#if SB_TOUCH
+  else if (mode_ == Mode::Local && local_->song()) { const Song& s = *local_->song(); nm = s.album.empty() ? s.title : s.album; v = "local|" + url_encode(nm) + "|" + url_encode(s.path); }
+#endif
   if (v.empty()) { toast("Play a station first, then hold the button"); return; }
   st_.set("preset" + std::to_string(n), v);
   st_.flush();
@@ -792,7 +862,11 @@ void App::ring(const AlarmEntry& a) {
   vol_ = std::max(5, ring_volume_ / 4);
   apply_volume();
   std::string p = a.preset ? st_.get("preset" + std::to_string(a.preset)) : "";
-  if (a.preset && !p.empty() && !starts_with(p, "blu|")) recall(a.preset);  // the alarm has to sound here, not in another room
+#if SB_TOUCH
+  ring_preset_ = a.preset;
+#endif
+  if (a.preset < 0) take(Mode::None);  // only the beep
+  else if (a.preset && !p.empty() && !starts_with(p, "blu|")) recall(a.preset);  // the alarm has to sound here, not in another room
   else if (!station_.url.empty()) play_station(station_);
   ringing_ = true;
   push(make_ring_screen());
@@ -802,6 +876,10 @@ void App::silence_check() {
   int64_t now = mono_ms();
   if (ring_volume_ && vol_ < ring_volume_ && now - ring_since_ > (int64_t)(vol_ - ring_volume_ / 4) * 1500) { vol_++; apply_volume(); dirty_ = true; }
   if (audio_.level() > 40) ring_heard_ = now;
+#if SB_TOUCH
+  speaker_alarm();
+  if (ring_preset_ < 0) ring_heard_ = now;
+#endif
   if (!tone_ && now - ring_heard_ > 12000) {
     logf("alarm: no sound from the station, using the tone");
     take(Mode::None);
@@ -820,6 +898,9 @@ void App::snooze() {
 void App::end_ring() {
   ringing_ = false;
   snooze_at_ = 0;
+#if SB_TOUCH
+  if (beeper_) { trash(beeper_); beeper_.reset(); }
+#endif
   if (tone_) { trash(tone_); tone_.reset(); }
   int v = vol_before_ring_;
   set_power(false);
@@ -870,11 +951,12 @@ void App::poll_server() {
       n.source = lms_name_.empty() ? "Music server" : lms_name_;
       n.secs = (int)j["time"].i();
       n.total = (int)j["duration"].i();
+      n.can_seek = n.total > 0;
       n.can_skip = j["playlist_tracks"].i() > 1 || j["remote"].i();
       std::string art = t["artwork_url"].s();
       if (art.empty() && !t["coverid"].s().empty()) art = "/music/" + t["coverid"].s() + "/cover";
       if (art.empty() && !t["artwork_track_id"].s().empty()) art = "/music/" + t["artwork_track_id"].s() + "/cover";
-      n.image = l.art_url(art, 120);
+      n.image = l.art_url(art, device::kTouch ? 148 : 120);
       lms_url_ = t["url"].s();
       if (n.title != lms_now_.title || n.playing != lms_now_.playing || n.secs != lms_now_.secs || n.image != lms_now_.image) { dirty_ = true; }
       lms_now_ = n;
@@ -971,8 +1053,14 @@ NowPlaying App::now() {
       n.image = blu_st_.image;
       n.secs = blu_st_.secs + (n.playing ? (int)((mono_ms() - blu_at_) / 1000) : 0);
       n.total = blu_st_.total;
+      n.can_seek = n.total > 0;
       n.can_skip = true;
       if (!blu_st_.ok && blu_at_) n.error = "The player does not answer";
+      break;
+    case Mode::Local:
+#if SB_TOUCH
+      local_now(n);
+#endif
       break;
     case Mode::None: break;
   }

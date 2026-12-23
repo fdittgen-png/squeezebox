@@ -1,15 +1,30 @@
-// The part of ALSA the Radio needs, straight on the kernel interface. The binary is static and must not
+// The part of ALSA this software needs, straight on the kernel interface. The binary is static and must not
 // depend on the C library of the original firmware (glibc 2.11) or its plugins.
 #pragma once
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
+
+enum class SampleFormat { S16, S24, S24_3, S32 };  // S24 is 24 bit in a 32 bit word, S24_3 in three bytes
+inline int sample_bytes(SampleFormat f) { return f == SampleFormat::S16 ? 2 : f == SampleFormat::S24_3 ? 3 : 4; }
 
 class Pcm {
  public:
+  Pcm() {}
+  Pcm(const Pcm&) = delete;
   ~Pcm() { close(); }
+  // What a playback device can do. False when it is not there or busy.
+  struct Caps { std::vector<int> rates; std::vector<SampleFormat> formats; };
+  static bool probe(const char* dev, Caps& out);
   // bits is 24 (in 32 bit words) or 16
-  bool open(const char* dev, bool capture, int rate, int bits, int period, int buffer);
+  bool open(const char* dev, bool capture, int rate, int bits, int period, int buffer) {
+    return open(dev, capture, rate, bits == 24 ? SampleFormat::S24 : SampleFormat::S16, period, buffer);
+  }
+  bool open(const char* dev, bool capture, int rate, SampleFormat f, int period, int buffer);
+  // Starts, stops and recovers together with another device, to the sample when both have the same clock.
+  // From then on this one waits for the other to start.
+  bool link(Pcm& leader);
   void close();
   bool is_open() const { return fd_ >= 0; }
   int write(const void* data, int frames);  // blocks; frames written or -1 when the device is gone
@@ -19,7 +34,8 @@ class Pcm {
   int xruns = 0;
 
  private:
-  int fd_ = -1, frame_ = 0;
+  bool software(bool wait);
+  int fd_ = -1, frame_ = 0, period_ = 0, buffer_ = 0;
   bool cap_ = false;
 };
 

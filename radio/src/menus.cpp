@@ -4,6 +4,9 @@
 
 #include "app.h"
 #include "process.h"
+#if SB_TOUCH
+#include "sink_touch.h"
+#endif
 
 using List = std::shared_ptr<ListScreen>;
 static List list(const std::string& t) { return std::make_shared<ListScreen>(t); }
@@ -22,7 +25,8 @@ static std::string hhmm(int m) { return strf("%d:%02d", m / 60, m % 60); }
 // ---- Home ----
 List App::home_menu() {
   auto s = list("Home");
-  if (mode_ != Mode::None) {
+  s->tiles = device::kTouch;
+  if (mode_ != Mode::None && !device::kTouch) {  // the Touch shows a small player below its tiles
     NowPlaying n = now();
     Row r = row(n.playing ? Icon::Play : Icon::Pause, "Now playing", [this] { show_now(); });
     r.sub = n.title;
@@ -30,6 +34,9 @@ List App::home_menu() {
   }
   s->rows.push_back(row(Icon::Radio, "Radio", [this] { open_radio(); }));
   if (!lms_ip_.empty()) s->rows.push_back(row(Icon::Music, lms_name_.empty() ? "Music server" : lms_name_, [this] { open_page(lms_name_.empty() ? "Music server" : lms_name_, {}); }));
+#if SB_TOUCH
+  home_tiles(s->rows);
+#endif
   if (blu_ && !blu_->players().empty()) s->rows.push_back(row(Icon::Bluos, "BluOS", [this] { open_blu(); }));
   if (audio_.line_in()) { Row r = row(Icon::LineIn, "Line in", [this] { line_in(); }); r.arrow = false; s->rows.push_back(r); }
   s->rows.push_back(row(Icon::Alarm, "Alarm", [this] { open_alarms(); }));
@@ -47,6 +54,7 @@ Row App::station_row(const Station& st) {
   r.image = st.logo;
   r.ok = [this, st] { play_station(st); };
   r.add = [this, st] { add_favorite(st); };
+  if (device::kTouch) r.add_text = "Add to or remove from favourites";
   return r;
 }
 void App::open_radio() {
@@ -90,7 +98,7 @@ void App::open_stations(const std::string& title, std::function<std::vector<Stat
 }
 void App::open_local(const std::string& title, const std::string& key) {
   auto s = list(title);
-  s->empty = "Play a station and press + to keep it here";
+  s->empty = device::kTouch ? "Play a station and touch the star to keep it here" : "Play a station and press + to keep it here";
   for (auto& x : stations(key)) s->rows.push_back(station_row(x));
   if (key == "favs")
     for (size_t i = 0; i < s->rows.size(); i++) {
@@ -125,7 +133,7 @@ void App::open_genres() {
   push(s);
 }
 void App::open_countries(bool pick, std::function<void(const Country&)> f) {
-  auto s = list(pick ? "Where is the Radio?" : "Countries");
+  auto s = list(pick ? strf("Where is the %s?", device::kShort) : std::string("Countries"));
   s->stay = pick;
   std::string cc = st_.get("country", pick ? "DE" : "");
   int at = 0;
@@ -180,6 +188,7 @@ void App::fill_page(const List& s, const std::shared_ptr<SlimPage>& p) {
     if (it.playable) {
       r.play = [this, p, i] { use_item(p, i, "play"); };
       r.add = [this, p, i] { use_item(p, i, "add"); };
+      if (device::kTouch) r.add_text = "Add to the queue";
     }
     s->rows.push_back(r);
   }
@@ -311,7 +320,13 @@ void App::open_now_menu() {
     r.arrow = false;
     s->rows.push_back(r);
   }
-  if (mode_ == Mode::Radio || (mode_ == Mode::Server && !lms_url_.empty())) s->rows.push_back(row(Icon::Plus, "Save on a preset button", [this] { open_presets(); }));
+  if (mode_ == Mode::Radio || (mode_ == Mode::Server && !lms_url_.empty())) s->rows.push_back(row(Icon::Plus, device::kTouch ? "Save on a remote control button" : "Save on a preset button", [this] { open_presets(); }));
+#if SB_TOUCH
+  if (mode_ == Mode::Local) {
+    s->rows.push_back(row(Icon::Queue, "Queue", [this] { open_queue(); }, strf("%d", (int)local_->queue().size())));
+    s->rows.push_back(row(Icon::Plus, "Save on a remote control button", [this] { open_presets(); }));
+  }
+#endif
   if (mode_ == Mode::Server) s->rows.push_back(row(Icon::Music, "Queue", [this] { open_page("Queue", {"status", "menu:menu", "useContextMenu:1"}); }));
   if (mode_ == Mode::Blu) s->rows.push_back(row(Icon::Speaker, "Choose music", [this] { open_blu_player(blu_player_); }));
   s->rows.push_back(row(Icon::Moon, "Sleep timer", [this] { open_sleep(); }, sleep_at_ ? strf("%d min", (int)((sleep_at_ - mono_ms()) / 60000) + 1) : ""));
@@ -323,7 +338,7 @@ void App::open_presets() {
   for (int i = 1; i <= 6; i++) {
     std::string p = st_.get("preset" + std::to_string(i)), n = "free";
     if (starts_with(p, "radio|")) n = Station::load(p.substr(6)).name;
-    else if (starts_with(p, "server|")) n = url_decode(split(p, '|')[1]);
+    else if (starts_with(p, "server|") || starts_with(p, "local|")) n = url_decode(split(p, '|')[1]);
     Row r = row(Icon::Count, strf("%d   ", i) + n, [this, i] { save_preset(i); show_now(); });
     r.arrow = false;
     s->rows.push_back(r);
@@ -400,10 +415,11 @@ void App::open_alarm(int i) {
   }, kRepeat[a.repeat & 3]));
   std::vector<std::string> names = {"Last station"};
   std::vector<int> id = {0};
+  if (device::kTouch) { names.push_back("Beep from the built-in speaker"); id.push_back(-1); }
   for (int p = 1; p <= 6; p++) {
     std::string v = st_.get("preset" + std::to_string(p));
     if (starts_with(v, "radio|")) names.push_back(Station::load(v.substr(6)).name);
-    else if (starts_with(v, "server|")) names.push_back(url_decode(split(v, '|')[1]));
+    else if (starts_with(v, "server|") || starts_with(v, "local|")) names.push_back(url_decode(split(v, '|')[1]));
     else continue;
     id.push_back(p);
   }
@@ -437,6 +453,9 @@ void App::open_settings() {
   auto s = list("Settings");
   std::string net = cfg_.hardware ? wifi_.current() : "";
   s->rows.push_back(row(Icon::Wifi, "Network", [this] { open_wifi(); }, net.empty() ? (online_ ? "Cable" : "Not connected") : net));
+#if SB_TOUCH
+  s->rows.push_back(row(Icon::Speaker, "Sound", [this] { open_sound(); }, usb_output(audio_.sink())));
+#endif
   s->rows.push_back(row(Icon::Flame, "Brightness", [this] { open_brightness(); }));
   std::string cc = st_.get("country"), cn;
   for (auto& c : countries()) if (cc == c.code) cn = c.name;
@@ -444,7 +463,7 @@ void App::open_settings() {
     open_countries(true, [this](const Country& c) { st_.set("country", c.code); set_zone(c.tz); back(); std::string code = c.code; if (code == "US" || code == "CA" || code == "AU" || code == "BR") open_zone(code); });
   }, cn));
   s->rows.push_back(row(Icon::Tag, "Name", [this] {
-    push(std::make_shared<TextScreen>("Name of this Radio", true, name(), [this](std::string t) {
+    push(std::make_shared<TextScreen>(strf("Name of this %s", device::kShort), true, name(), [this](std::string t) {
       t = trim(t);
       if (t.empty()) return;
       st_.set("name", t);
@@ -517,7 +536,7 @@ void App::open_about() {
   info("MAC", mac());
   if (board_.revision()) info("Hardware", strf("Revision %d", board_.revision()));
   Row o = row(Icon::Back, "Original software", [this] {
-    push(std::make_shared<NoteScreen>("Original software", "The software from Logitech runs until the Radio is restarted. Then this one is back.", Icon::Info, [this] { quit(10); }, "Press: start   Back: cancel"));
+    push(std::make_shared<NoteScreen>("Original software", strf("The software from Logitech runs until the %s is restarted. Then this one is back.", device::kShort), Icon::Info, [this] { quit(10); }, "Start"));
   });
   s->rows.push_back(o);
   Row r = row(Icon::Bolt, "Restart", [this] {
@@ -576,7 +595,7 @@ void App::open_wifi(std::function<void()> after) {
         stack_.pop_back();
         last_input_ = mono_ms();
         if (err.empty()) done();
-        else push(std::make_shared<NoteScreen>("Network", err, Icon::Wifi, nullptr, "Press: back"));
+        else push(std::make_shared<NoteScreen>("Network", err, Icon::Wifi, nullptr, "Back"));
       };
     });
   };
@@ -593,7 +612,7 @@ void App::open_wifi(std::function<void()> after) {
         s->rows.clear();
         for (auto& n : v) {
           Row r = row(Icon::Wifi, n.ssid, [this, n, attempt] {
-            if (n.wpa3_only) { toast("This network allows only WPA3, which the Radio's Wi-Fi chip cannot do", Icon::Lock); return; }
+            if (n.wpa3_only) { toast(strf("This network allows only WPA3, which the %s's Wi-Fi chip cannot do", device::kShort), Icon::Lock); return; }
             if (!n.secure || n.known) { attempt(n.ssid, [this, n] { return wifi_.join(n, ""); }); return; }
             push(std::make_shared<TextScreen>("Password for " + n.ssid, true, "", [this, n, attempt](std::string pw) {
               if (!n.wep && pw.size() < 8) { toast("The password has at least 8 characters", Icon::Lock); return; }
@@ -629,7 +648,7 @@ void App::first_run() {
       st_.set("country", code);
       st_.flush();
       home();
-      toast("Ready. Turn the big knob and press it to choose.", Icon::Check);
+      toast(device::kReady, Icon::Check);
     };
     auto net = [this, finish] {
       bool up = false;
