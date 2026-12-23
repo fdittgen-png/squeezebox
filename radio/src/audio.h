@@ -36,6 +36,8 @@ class Audio {
   bool drain(uint32_t owner);                                 // until everything has been heard
   void end(uint32_t owner);                                   // drop the queue and release the output
   void pause(bool on);
+  void resume_at(int64_t mono_ms);     // sample accurate start, for playing together with other players
+  void shift_ms(int ms);               // > 0 inserts silence, < 0 skips: small corrections while in sync
   int64_t played_ms(uint32_t owner);   // audio of this owner that has left the loudspeaker
   int queued_ms();
   bool owns(uint32_t owner) const { return owner_ == owner; }
@@ -82,6 +84,8 @@ class Audio {
   std::atomic<bool> hold_{false};
   std::atomic<int> dry_{0};
   size_t pre_ = 0;
+  int64_t start_at_ = 0;
+  int shift_ = 0;               // frames
 
   // audio thread only
   int out_rate_ = 0;

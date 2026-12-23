@@ -62,6 +62,8 @@ uint32_t Audio::begin(int rate, bool gapless, int prebuffer_ms) {
   }
   rate_ = rate;
   eof_ = false;
+  start_at_ = 0;
+  if (!gapless) shift_ = 0;
   pre_ = std::min(ring_.size(), (size_t)rate * 2 * prebuffer_ms / 1000);
   owner_ = ++next_owner_;
   room_.notify_all();
@@ -112,7 +114,18 @@ void Audio::end(uint32_t o) {
 void Audio::pause(bool on) {
   std::lock_guard<std::mutex> l(m_);
   paused_ = on;
+  start_at_ = 0;
   more_.notify_all();
+}
+void Audio::resume_at(int64_t t) {
+  std::lock_guard<std::mutex> l(m_);
+  paused_ = false;
+  start_at_ = t;
+  more_.notify_all();
+}
+void Audio::shift_ms(int ms) {
+  std::lock_guard<std::mutex> l(m_);
+  shift_ += ms * rate_ / 1000;
 }
 int64_t Audio::played_ms(uint32_t o) {
   std::lock_guard<std::mutex> l(m_);
@@ -251,15 +264,30 @@ void Audio::run() {
       l.lock();
       if (!ok || flush_ || rate_ != rate) continue;
     }
-    size_t k = std::min(fill_, tmp_.size());
+    if (start_at_) {  // silence up to the agreed moment, to the sample
+      int64_t lead = (start_at_ - mono_ms()) * rate / 1000 - delay_;
+      start_at_ = 0;
+      if (lead > 0 && lead < 10 * rate) shift_ += (int)lead;
+    }
+    if (shift_ < 0) {
+      size_t k = std::min(fill_, (size_t)-shift_ * 2);
+      head_ = (head_ + k) % ring_.size();
+      fill_ -= k;
+      taken_ += k / 2;
+      shift_ += (int)(k / 2);
+      room_.notify_all();
+    }
+    size_t gap = (size_t)std::min(std::max(shift_, 0), kPeriod) * 2;
+    shift_ -= (int)(gap / 2);
+    std::fill(tmp_.begin(), tmp_.end(), 0);
+    size_t k = std::min(fill_, tmp_.size() - gap);
     for (size_t i = 0; i < k;) {
       size_t c = std::min(k - i, ring_.size() - head_);
-      memcpy(&tmp_[i], &ring_[head_], c * sizeof(int32_t));
+      memcpy(&tmp_[gap + i], &ring_[head_], c * sizeof(int32_t));
       head_ = (head_ + c) % ring_.size();
       i += c;
     }
     fill_ -= k;
-    std::fill(tmp_.begin() + k, tmp_.end(), 0);
     taken_ += k / 2;
     if (!fill_ && !eof_) { hold_ = true; dry_++; }
     room_.notify_all();
