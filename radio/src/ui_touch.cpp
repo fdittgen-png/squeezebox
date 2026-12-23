@@ -104,7 +104,7 @@ void ListScreen::draw_tiles(Canvas& c, App& a) {
     Color fg = a.pressed(x, y, w, h) ? theme::on_accent : theme::text;
     int z = h > 90 ? 44 : 32, at = y + (h - z - 24) / 2;
     c.icon(r.icon, x + (w - z) / 2, at, z, a.pressed(x, y, w, h) ? theme::on_accent : theme::accent);
-    c.text(x + 6, at + z + 20, r.text, 16, fg, false, w - 12, Align::Center);
+    c.text(x + 4, at + z + 20, r.text, c.text_width(r.text, 16) > w - 8 ? 14 : 16, fg, false, w - 8, Align::Center);
     a.hot(x, y, w, h, [this, i, &a] { choose(i, a); });
   }
   if (!strip) return;

@@ -27,10 +27,12 @@ Station Station::load(const std::string& s) {
   return t;
 }
 
-bool Directory::query(const std::string& path, Json& out, std::string* err) {
+bool Directory::query(Http& h, const std::string& path, Json& out, std::string* err) {
   if (const char* t = getenv("SBRADIO_DIRECTORY")) {  // tests bring their own
     std::string b;
-    return http_fetch(t + path, b, HttpOpts(), 3 << 20, nullptr, err) && (out = Json::parse(b));
+    HttpOpts o;
+    o.keep = true;
+    return http_fetch(h, t + path, b, o, 3 << 20, err) && (out = Json::parse(b));
   }
   std::string first;
   { std::lock_guard<std::mutex> l(m_); first = host_; }
@@ -49,14 +51,16 @@ bool Directory::query(const std::string& path, Json& out, std::string* err) {
   for (size_t i = 0; i < hosts.size() && i < 4; i++) {
     HttpOpts o;
     o.timeout_ms = 8000;
-    if (!http_fetch("https://" + hosts[i] + path, body, o, 3 << 20, nullptr, &e)) continue;
+    o.keep = true;
+    if (!http_fetch(h, "https://" + hosts[i] + path, body, o, 3 << 20, &e)) continue;
     out = Json::parse(body);
     if (!out) { e = "Unexpected answer"; continue; }
     std::lock_guard<std::mutex> l(m_);
     host_ = hosts[i];
     return true;
   }
-  if (err) *err = e.empty() ? "The station directory does not answer" : e;
+  logf("directory: %s", e.c_str());
+  if (err) *err = e == "No network" ? e : "The station directory does not answer";
   return false;
 }
 
@@ -124,9 +128,10 @@ std::vector<Station> Directory::search(const std::string& t, std::string* err) {
   std::set<std::string> have;
   std::string e;
   bool any = false;
+  Http h;  // one connection for all the questions
   auto take = [&](const std::string& what, const std::string& text) {
     Json j;
-    if (!query("/json/stations/search?" + what + "=" + url_encode(text) + kTail, j, &e)) return;
+    if (!query(h, "/json/stations/search?" + what + "=" + url_encode(text) + kTail, j, &e)) return;
     any = true;
     for (auto& x : j.arr) if (have.insert(x["stationuuid"].s()).second) all.arr.push_back(x);
   };
@@ -143,9 +148,9 @@ std::vector<Station> Directory::search(const std::string& t, std::string* err) {
   if (!any && err) *err = e;
   return parse(all);
 }
-std::vector<Station> Directory::top(const std::string& cc, std::string* err) { Json j; return query("/json/stations/search?" + (cc.empty() ? "" : "countrycode=" + cc) + kTail, j, err) ? parse(j) : std::vector<Station>(); }
-std::vector<Station> Directory::genre(const std::string& t, std::string* err) { Json j; return query("/json/stations/search?tag=" + url_encode(t) + kTail, j, err) ? parse(j) : std::vector<Station>(); }
-void Directory::clicked(const std::string& uuid) { Json j; if (!uuid.empty()) query("/json/url/" + url_encode(uuid), j, nullptr); }
+std::vector<Station> Directory::top(const std::string& cc, std::string* err) { Json j; Http h; return query(h, "/json/stations/search?" + (cc.empty() ? "" : "countrycode=" + cc) + kTail, j, err) ? parse(j) : std::vector<Station>(); }
+std::vector<Station> Directory::genre(const std::string& t, std::string* err) { Json j; Http h; return query(h, "/json/stations/search?tag=" + url_encode(t) + kTail, j, err) ? parse(j) : std::vector<Station>(); }
+void Directory::clicked(const std::string& uuid) { Json j; Http h; if (!uuid.empty()) query(h, "/json/url/" + url_encode(uuid), j, nullptr); }
 
 #define CET "CET-1CEST,M3.5.0,M10.5.0/3"
 #define EET "EET-2EEST,M3.5.0/3,M10.5.0/4"

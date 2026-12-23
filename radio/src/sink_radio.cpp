@@ -57,10 +57,10 @@ class RadioSink : public Sink {
   bool play(int32_t* lr, int frames) override {
     if (out_hp_ != headphones) switch_output();
     apply_volume(false);
+    measure(lr, frames);
     gain_.run(lr, frames, 2);
     if (out_hp_) hp_lim_.run(lr, frames);
     else spk_.run(lr, frames);
-    measure(lr, frames);
     if (bits == 24) dsp::to_s24(lr, lr, frames * 2);
     else to16_.run(lr, (int16_t*)lr, frames * 2);
     if (wav_) wav_.write(lr, frames * (bits == 24 ? 8 : 4), frames);

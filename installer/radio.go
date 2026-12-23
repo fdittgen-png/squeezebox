@@ -172,11 +172,21 @@ func (r *Radio) tryOut(options string, progress func(done, total int64)) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(out, "RUNNING") {
-		return errors.New("The new software did not start. Restart the Squeezebox to get back to normal. " + short(out))
+	if !started(out) {
+		return errors.New("The new software did not start. Unplug the Squeezebox and plug it in again, then it is back to normal. " + short(strings.TrimSpace(out)))
 	}
 	r.Trial = true
 	return nil
+}
+
+// started reads the answer of the script that starts the trial, which says RUNNING or NOT RUNNING on a line of its own.
+func started(out string) bool {
+	for _, l := range strings.Split(out, "\n") {
+		if strings.TrimSpace(l) == "RUNNING" {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Radio) restart() error {
