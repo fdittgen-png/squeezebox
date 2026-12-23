@@ -1,0 +1,353 @@
+#include "gfx.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_NO_TGA
+#define STBI_NO_PSD
+#define STBI_NO_PIC
+#define STBI_NO_PNM
+#define STBI_NO_SIMD
+#define STBI_MAX_DIMENSIONS 2600
+#define STB_IMAGE_STATIC
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "stb_image.h"
+#pragma GCC diagnostic pop
+
+Image Image::decode(const std::string& d, int size) {
+  Image out;
+  int w, h, n;
+  const uint8_t* p = (const uint8_t*)d.data();
+  // Decoding needs width * height * 4 bytes, and the Radio has 64 MB in total.
+  if (!stbi_info_from_memory(p, (int)d.size(), &w, &h, &n) || w < 1 || h < 1 || (int64_t)w * h > 2300 * 2300) return out;
+  uint8_t* px = stbi_load_from_memory(p, (int)d.size(), &w, &h, &n, 4);
+  if (!px) return out;
+  double s = std::min((double)size / w, (double)size / h);
+  out.w = std::max(1, (int)lround(w * s));
+  out.h = std::max(1, (int)lround(h * s));
+  out.rgba.resize((size_t)out.w * out.h * 4);
+  // Area average when shrinking, nearest neighbours blended when growing.
+  for (int y = 0; y < out.h; y++)
+    for (int x = 0; x < out.w; x++) {
+      int x0 = x * w / out.w, x1 = std::max(x0 + 1, (x + 1) * w / out.w), y0 = y * h / out.h, y1 = std::max(y0 + 1, (y + 1) * h / out.h);
+      uint32_t c[4] = {}, k = 0;
+      for (int j = y0; j < y1; j++)
+        for (int i = x0; i < x1; i++, k++) {
+          const uint8_t* q = px + ((size_t)j * w + i) * 4;
+          for (int e = 0; e < 3; e++) c[e] += q[e] * q[3] / 255;
+          c[3] += q[3];
+        }
+      uint8_t* o = &out.rgba[((size_t)y * out.w + x) * 4];
+      uint32_t a = c[3] / k;
+      for (int e = 0; e < 3; e++) o[e] = (uint8_t)(a ? std::min<uint32_t>(255, c[e] * 255 / k / a) : 0);
+      o[3] = (uint8_t)a;
+    }
+  stbi_image_free(px);
+  return out;
+}
+
+struct Canvas::Fonts {
+  FT_Library lib = nullptr;
+  FT_Face face[2]{}, fall[2]{};
+  int px[4]{};
+  ~Fonts() { if (lib) FT_Done_FreeType(lib); }
+};
+Canvas::Canvas() : px_(W * H), f_(new Fonts) {}
+Canvas::~Canvas() {}
+bool Canvas::load_fonts(const std::string& dir) {
+  if (FT_Init_FreeType(&f_->lib)) return false;
+  bool ok = !FT_New_Face(f_->lib, (dir + "/Inter-Regular.ttf").c_str(), 0, &f_->face[0]) &&
+            !FT_New_Face(f_->lib, (dir + "/Inter-SemiBold.ttf").c_str(), 0, &f_->face[1]);
+  // Letters Inter does not have (Arabic, Hebrew, ...) come from the font of the original firmware.
+  FT_New_Face(f_->lib, "/usr/share/jive/fonts/FreeSans.ttf", 0, &f_->fall[0]);
+  FT_New_Face(f_->lib, "/usr/share/jive/fonts/FreeSansBold.ttf", 0, &f_->fall[1]);
+  return ok;
+}
+void Canvas::set_clip(int x, int y, int w, int h) {
+  cx0_ = std::max(0, x); cy0_ = std::max(0, y); cx1_ = std::min(W, x + w); cy1_ = std::min(H, y + h);
+}
+void Canvas::clear(Color c) { std::fill(px_.begin(), px_.end(), c.rgb565()); }
+void Canvas::rect(int x, int y, int w, int h, Color c, int al) {
+  for (int j = std::max(y, cy0_); j < std::min(y + h, cy1_); j++)
+    for (int i = std::max(x, cx0_); i < std::min(x + w, cx1_); i++) blend(i, j, c, al);
+}
+// Coverage of a quarter circle of radius r at (dx, dy) from its outer corner, 0..255
+static int corner(int r, int dx, int dy) {
+  float d = r - sqrtf((r - dx - .5f) * (r - dx - .5f) + (r - dy - .5f) * (r - dy - .5f)) + .5f;
+  return d <= 0 ? 0 : d >= 1 ? 255 : (int)(d * 255);
+}
+void Canvas::round_rect(int x, int y, int w, int h, int r, Color c, int al) {
+  r = std::min(r, std::min(w, h) / 2);
+  if (r <= 0) { rect(x, y, w, h, c, al); return; }
+  rect(x, y + r, w, h - 2 * r, c, al);
+  rect(x + r, y, w - 2 * r, r, c, al);
+  rect(x + r, y + h - r, w - 2 * r, r, c, al);
+  for (int j = 0; j < r; j++)
+    for (int i = 0; i < r; i++) {
+      int a = corner(r, i, j) * al / 255;
+      if (!a) continue;
+      for (int k = 0; k < 4; k++) {
+        int px = k & 1 ? x + w - 1 - i : x + i, py = k & 2 ? y + h - 1 - j : y + j;
+        if (px >= cx0_ && px < cx1_ && py >= cy0_ && py < cy1_) blend(px, py, c, a);
+      }
+    }
+}
+void Canvas::mask(const Glyph& g, int x, int y, Color c, int al) {
+  for (int j = std::max(0, cy0_ - y); j < std::min(g.h, cy1_ - y); j++)
+    for (int i = std::max(0, cx0_ - x); i < std::min(g.w, cx1_ - x); i++) {
+      int a = g.a[(size_t)j * g.w + i];
+      if (a) blend(x + i, y + j, c, a * al / 255);
+    }
+}
+
+static uint32_t next_cp(const std::string& s, size_t& i) {
+  unsigned char c = s[i++];
+  int n = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+  uint32_t v = n == 3 ? c & 7 : n == 2 ? c & 15 : n == 1 ? c & 31 : c;
+  while (n-- && i < s.size()) v = v << 6 | ((unsigned char)s[i++] & 63);
+  return v;
+}
+const Canvas::Glyph& Canvas::glyph(uint32_t cp, int px, bool bold) {
+  uint64_t key = (uint64_t)cp << 16 | (uint64_t)px << 1 | bold;
+  auto it = cache_.find(key);
+  if (it != cache_.end()) return it->second;
+  if (cache_bytes_ > 1500000) { cache_.clear(); cache_bytes_ = 0; }
+  Glyph g;
+  int fi = bold;
+  FT_Face f = f_->face[bold];
+  FT_UInt gi = f ? FT_Get_Char_Index(f, cp) : 0;
+  if (!gi && f_->fall[bold] && (gi = FT_Get_Char_Index(f_->fall[bold], cp))) { f = f_->fall[bold]; fi += 2; }
+  if (f && (gi || cp > 32)) {
+    if (f_->px[fi] != px) { FT_Set_Pixel_Sizes(f, 0, px); f_->px[fi] = px; }
+    if (!FT_Load_Glyph(f, gi, FT_LOAD_RENDER | FT_LOAD_NO_HINTING)) {
+      auto* s = f->glyph;
+      g.w = s->bitmap.width; g.h = s->bitmap.rows; g.l = s->bitmap_left; g.t = s->bitmap_top; g.adv = (int)(s->linearHoriAdvance >> 10);
+      g.a.resize((size_t)g.w * g.h);
+      for (int y = 0; y < g.h; y++) memcpy(&g.a[(size_t)y * g.w], s->bitmap.buffer + y * s->bitmap.pitch, g.w);
+    }
+  }
+  cache_bytes_ += g.a.size() + 100;
+  return cache_[key] = std::move(g);
+}
+int Canvas::text_width(const std::string& s, int px, bool bold) {
+  int w = 0;
+  for (size_t i = 0; i < s.size();) w += glyph(next_cp(s, i), px, bold).adv;
+  return (w + 63) >> 6;
+}
+int Canvas::text(int x, int y, const std::string& in, int px, Color c, bool bold, int max_w, Align a, int al) {
+  std::string s = in;
+  int w = text_width(s, px, bold);
+  if (max_w && w > max_w) {
+    int room = (max_w << 6) - glyph(0x2026, px, bold).adv, at = 0;
+    size_t i = 0, cut = 0;
+    while (i < s.size() && (at += glyph(next_cp(s, i), px, bold).adv) <= room) cut = i;
+    s = s.substr(0, cut);
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    s += "\xE2\x80\xA6";
+    w = text_width(s, px, bold);
+  }
+  if (max_w && a == Align::Center) x += (max_w - w) / 2;
+  if (max_w && a == Align::Right) x += max_w - w;
+  int pen = 0;
+  for (size_t i = 0; i < s.size();) {
+    const Glyph& g = glyph(next_cp(s, i), px, bold);
+    if (g.w) mask(g, x + ((pen + 32) >> 6) + g.l, y - g.t, c, al);
+    pen += g.adv;
+  }
+  return w;
+}
+bool Canvas::marquee(int x, int y, const std::string& s, int px, Color c, bool bold, int max_w, int64_t ms, Align a) {
+  int w = text_width(s, px, bold);
+  if (w <= max_w) { text(x, y, s, px, c, bold, max_w, a); return false; }
+  int loop = w + 50, off = ms < 2500 ? 0 : (int)((ms - 2500) * 36 / 1000 % (loop + 72));  // stands still at the start of each round
+  off = std::max(0, off - 72 * (ms >= 2500 && off < 72 ? 1 : 0));
+  if (off > loop) off = 0;
+  int ox0 = cx0_, oy0 = cy0_, ox1 = cx1_, oy1 = cy1_;
+  set_clip(std::max(x, ox0), oy0, std::min(x + max_w, ox1) - std::max(x, ox0), oy1 - oy0);
+  text(x - off, y, s, px, c, bold);
+  text(x - off + loop, y, s, px, c, bold);
+  cx0_ = ox0; cy0_ = oy0; cx1_ = ox1; cy1_ = oy1;
+  return true;
+}
+std::vector<std::string> Canvas::wrap(const std::string& s, int px, bool bold, int max_w, int max_lines) {
+  std::vector<std::string> out;
+  for (auto& para : split(s, '\n')) {
+    std::string cur;
+    for (auto& w : split(para, ' ')) {
+      std::string t = cur.empty() ? w : cur + " " + w;
+      if (!cur.empty() && text_width(t, px, bold) > max_w) {
+        if ((int)out.size() == max_lines - 1) { cur = t; continue; }  // the rest gets an ellipsis when drawn
+        out.push_back(cur);
+        cur = w;
+      } else cur = t;
+    }
+    if ((int)out.size() < max_lines) out.push_back(cur);
+  }
+  return out;
+}
+
+// ---- Icons: outlines on a 24 x 24 grid. M L C Z as in SVG, O cx cy r is a circle, H reverses it (a hole). ----
+static const char* icon_path(Icon i) {
+  switch (i) {
+    case Icon::Radio: return "M3 8 L21 8 L21 21 L3 21 Z M5 10 L5 19 L19 19 L19 10 Z M6.2 7.6 L17 2.2 L17.9 4 L9.8 8 Z O9 14.5 3 O15.7 12.8 1.2 O15.7 16.4 1.2";
+    case Icon::Music: return "M9 4 L20 2 L20 5.5 L11 7.2 L11 17.5 L9 17.5 Z M18 5 L20 5 L20 15.5 L18 15.5 Z O7.8 17.8 3.2 O16.8 15.8 3.2";
+    case Icon::Star: return "M12 2.2 L15 8.8 L22.2 9.6 L16.8 14.4 L18.3 21.5 L12 17.9 L5.7 21.5 L7.2 14.4 L1.8 9.6 L9 8.8 Z M12 7 L10.3 10.6 L6.4 11.1 L9.3 13.7 L8.5 17.6 L12 15.6 L15.5 17.6 L14.7 13.7 L17.6 11.1 L13.7 10.6 Z";
+    case Icon::StarFull: return "M12 2.2 L15 8.8 L22.2 9.6 L16.8 14.4 L18.3 21.5 L12 17.9 L5.7 21.5 L7.2 14.4 L1.8 9.6 L9 8.8 Z";
+    case Icon::Gear: return "M10.3 1.8 L13.7 1.8 L14.3 4.6 L16.6 5.6 L19 4 L21 6.4 L19.2 8.6 L20 10.4 L22.2 10.9 L22.2 13.9 L19.8 14.4 L18.9 16.4 L20.3 18.8 L18 20.9 L15.8 19.4 L13.7 20.2 L13.2 22.4 L10.3 22.4 L9.8 20.1 L7.7 19.2 L5.5 20.6 L3.3 18.5 L4.8 16.3 L3.9 14.2 L1.8 13.7 L1.8 10.6 L4 10.1 L4.9 8 L3.5 5.9 L5.6 3.8 L7.8 5.2 L9.8 4.4 Z H12 12.1 3.6";
+    case Icon::LineIn: return "M10 2 L14 2 L14 6 L15.5 6 L15.5 14 L13.2 16 L13.2 22 L10.8 22 L10.8 16 L8.5 14 L8.5 6 L10 6 Z";
+    case Icon::AirPlay: return "M12 14.5 L18.5 22 L5.5 22 Z M3 3 L21 3 L21 17 L17.2 17 L15.5 15 L19 15 L19 5 L5 5 L5 15 L8.5 15 L6.8 17 L3 17 Z";
+    case Icon::Speaker: return "M6 2 L18 2 L18 22 L6 22 Z H12 14.8 4.4 O12 14.8 2 H12 6.2 1.7";
+    case Icon::Play: return "M6 3 L20 12 L6 21 Z";
+    case Icon::Pause: return "M5.5 3.5 L10 3.5 L10 20.5 L5.5 20.5 Z M14 3.5 L18.5 3.5 L18.5 20.5 L14 20.5 Z";
+    case Icon::Search: return "O10 10 7.2 H10 10 5 M14.2 15.7 L15.7 14.2 L21.8 20.3 L20.3 21.8 Z";
+    case Icon::Globe: return "O12 12 10 H12 12 8 M3 11 L21 11 L21 13 L3 13 Z M12 2 C6 7 6 17 12 22 L12 19.2 C8.6 15.5 8.6 8.5 12 4.8 Z M12 2 L12 4.8 C15.4 8.5 15.4 15.5 12 19.2 L12 22 C18 17 18 7 12 2 Z";
+    case Icon::Wifi: return "O12 18.5 2 M6.6 14.2 C9.6 11 14.4 11 17.4 14.2 L15.9 15.6 C13.7 13.3 10.3 13.3 8.1 15.6 Z M3.4 11 C8.2 5.8 15.8 5.8 20.6 11 L19.1 12.4 C15.1 8.1 8.9 8.1 4.9 12.4 Z M0.6 7.6 C6.9 0.9 17.1 0.9 23.4 7.6 L21.9 9 C16.4 3.2 7.6 3.2 2.1 9 Z";
+    case Icon::Battery: return "M1 7 L20.5 7 L20.5 10 L22.5 10 L22.5 14 L20.5 14 L20.5 17 L1 17 Z M2.8 8.8 L2.8 15.2 L18.7 15.2 L18.7 8.8 Z";
+    case Icon::Bolt: return "M13.5 1.5 L5 13.6 L11 13.6 L9.8 22.5 L19 9.8 L12.6 9.8 Z";
+    case Icon::Alarm: return "O12 13 8.6 H12 13 6.6 M11 8 L13 8 L13 12.4 L16 15 L14.7 16.5 L11 13.4 Z M1.6 6.2 L6.4 2.2 L7.7 3.7 L2.9 7.7 Z M22.4 6.2 L21.1 7.7 L16.3 3.7 L17.6 2.2 Z";
+    case Icon::Moon: return "M14.5 2.5 C8.5 1.5 3 6 3 12.2 C3 18 7.6 21.8 12.6 21.8 C16.4 21.8 19.6 19.8 21.2 16.6 C14.5 18.6 8.5 11 14.5 2.5 Z";
+    case Icon::Back: return "M15.5 3.5 L17.4 5.4 L10.8 12 L17.4 18.6 L15.5 20.5 L7 12 Z";
+    case Icon::Chevron: return "M8.5 3.5 L17 12 L8.5 20.5 L6.6 18.6 L13.2 12 L6.6 5.4 Z";
+    case Icon::Next: return "M4 4 L15 12 L4 20 Z M16.5 4 L19.5 4 L19.5 20 L16.5 20 Z";
+    case Icon::Prev: return "M20 4 L20 20 L9 12 Z M4.5 4 L7.5 4 L7.5 20 L4.5 20 Z";
+    case Icon::Check: return "M3.4 12.4 L5.4 10.4 L9.6 14.6 L18.8 5.4 L20.8 7.4 L9.6 18.6 Z";
+    case Icon::Mute: return "M2.5 8.5 L7 8.5 L13 3.5 L13 20.5 L7 15.5 L2.5 15.5 Z M16 8.7 L17.3 7.4 L19.5 9.6 L21.7 7.4 L23 8.7 L20.8 10.9 L23 13.1 L21.7 14.4 L19.5 12.2 L17.3 14.4 L16 13.1 L18.2 10.9 Z";
+    case Icon::Headphone: return "M2.5 13 C2.5 -0.6 21.5 -0.6 21.5 13 L21.5 20.5 L16 20.5 L16 13 L19.5 13 C19.5 2 4.5 2 4.5 13 L8 13 L8 20.5 L2.5 20.5 Z";
+    case Icon::Flame: return "M12.5 1.5 C13 6 19 8.5 19 15 C19 19.4 15.9 22.4 12 22.4 C8.1 22.4 5 19.4 5 15.4 C5 12 7 10.2 8 7.6 C9 8.6 9.4 9.4 9.5 10.6 C11.6 8.4 12.7 5 12.5 1.5 Z";
+    case Icon::Tag: return "M2.5 2.5 L12 2.5 L21.8 12.3 L12.3 21.8 L2.5 12 Z H7 7 1.8";
+    case Icon::Pin: return "M12 22.4 C6 15.6 4.6 12.4 4.6 9.2 C4.6 5 7.9 1.8 12 1.8 C16.1 1.8 19.4 5 19.4 9.2 C19.4 12.4 18 15.6 12 22.4 Z H12 9.2 2.8";
+    case Icon::Folder: return "M2 4.5 L9.5 4.5 L11.8 7 L22 7 L22 20 L2 20 Z";
+    case Icon::Info: return "O12 12 10 H12 12 8 O12 7.6 1.3 M11 10.3 L13 10.3 L13 17.3 L11 17.3 Z";
+    case Icon::Lock: return "M4.5 10.5 L19.5 10.5 L19.5 21.5 L4.5 21.5 Z M7 11 L7 7.2 C7 0.6 17 0.6 17 7.2 L17 11 L15 11 L15 7.4 C15 3.2 9 3.2 9 7.4 L9 11 Z";
+    case Icon::Plus: return "M10.7 3.5 L13.3 3.5 L13.3 10.7 L20.5 10.7 L20.5 13.3 L13.3 13.3 L13.3 20.5 L10.7 20.5 L10.7 13.3 L3.5 13.3 L3.5 10.7 L10.7 10.7 Z";
+    case Icon::Delete: return "M8 5 L22 5 L22 19 L8 19 L1.5 12 Z M12 8.2 L10.6 9.6 L13 12 L10.6 14.4 L12 15.8 L14.4 13.4 L16.8 15.8 L18.2 14.4 L15.8 12 L18.2 9.6 L16.8 8.2 L14.4 10.6 Z";
+    case Icon::Bluos: return "O12 12 10 H12 12 8 O12 12 4";
+    default: return "";
+  }
+}
+const Canvas::Glyph& Canvas::icon_glyph(Icon ic, int size) {
+  uint64_t key = 1ull << 62 | (uint64_t)ic << 16 | (uint64_t)size;
+  auto it = cache_.find(key);
+  if (it != cache_.end()) return it->second;
+  std::vector<FT_Vector> pt;
+  std::vector<unsigned char> tag;
+  std::vector<unsigned short> ends;
+  auto add = [&](double x, double y, int on) { pt.push_back({(FT_Pos)lrint(x * size * 64 / 24), (FT_Pos)lrint((24 - y) * size * 64 / 24)}); tag.push_back(on ? FT_CURVE_TAG_ON : FT_CURVE_TAG_CUBIC); };
+  auto end = [&] { ends.push_back((unsigned short)(pt.size() - 1)); };
+  const char* p = icon_path(ic);
+  auto num = [&] { char* e; double v = strtod(p, &e); p = e; return v; };
+  while (*p) {
+    char c = *p++;
+    if (c == 'M' || c == 'L') { double x = num(), y = num(); add(x, y, 1); }
+    else if (c == 'C') { for (int k = 0; k < 3; k++) { double x = num(), y = num(); add(x, y, k == 2); } }
+    else if (c == 'Z') end();
+    else if (c == 'O' || c == 'H') {
+      double x = num(), y = num(), r = num(), k = r * 0.5523, s = c == 'O' ? 1 : -1;
+      add(x + r, y, 1); add(x + r, y + s * k, 0); add(x + k, y + s * r, 0); add(x, y + s * r, 1);
+      add(x - k, y + s * r, 0); add(x - r, y + s * k, 0); add(x - r, y, 1); add(x - r, y - s * k, 0);
+      add(x - k, y - s * r, 0); add(x, y - s * r, 1); add(x + k, y - s * r, 0); add(x + r, y - s * k, 0);
+      end();
+    }
+  }
+  Glyph g;
+  g.w = g.h = size;
+  g.a.assign((size_t)size * size, 0);
+  if (!pt.empty() && f_->lib) {
+    FT_Outline o{};
+    o.n_contours = (short)ends.size();
+    o.n_points = (short)pt.size();
+    o.points = pt.data();
+    o.tags = tag.data();
+    o.contours = ends.data();
+    o.flags = FT_OUTLINE_EVEN_ODD_FILL;
+    // Even-odd leaves holes where a shape lies in another one, but also where two parts merely overlap.
+    // The outlines above avoid the latter.
+    FT_Bitmap b{};
+    b.rows = b.width = size;
+    b.pitch = size;
+    b.buffer = g.a.data();
+    b.num_grays = 256;
+    b.pixel_mode = FT_PIXEL_MODE_GRAY;
+    FT_Outline_Get_Bitmap(f_->lib, &o, &b);
+  }
+  cache_bytes_ += g.a.size() + 100;
+  return cache_[key] = std::move(g);
+}
+void Canvas::icon(Icon i, int x, int y, int size, Color c, int al) { mask(icon_glyph(i, size), x, y, c, al); }
+void Canvas::image(const Image& im, int x, int y, int r) {
+  for (int j = std::max(0, cy0_ - y); j < std::min(im.h, cy1_ - y); j++)
+    for (int i = std::max(0, cx0_ - x); i < std::min(im.w, cx1_ - x); i++) {
+      const uint8_t* p = &im.rgba[((size_t)j * im.w + i) * 4];
+      int a = p[3];
+      int dx = std::min(i, im.w - 1 - i), dy = std::min(j, im.h - 1 - j);
+      if (dx < r && dy < r) a = a * corner(r, dx, dy) / 255;
+      if (a) blend(x + i, y + j, {p[0], p[1], p[2]}, a);
+    }
+}
+bool Canvas::save_ppm(const std::string& path) const {
+  std::string s = strf("P6\n%d %d\n255\n", W, H);
+  for (uint16_t p : px_) { s += (char)(p >> 11 << 3); s += (char)((p >> 5 & 63) << 2); s += (char)((p & 31) << 3); }
+  return write_file_atomic(path, s);
+}
+
+// ---- Display ----
+Display::~Display() {
+  if (fd_ >= 0 && flip_) {  // the original software draws on the first page
+    fb_var_screeninfo v;
+    if (!ioctl(fd_, FBIOGET_VSCREENINFO, &v)) { v.yoffset = 0; ioctl(fd_, FBIOPAN_DISPLAY, &v); }
+  }
+  if (mem_) munmap(mem_, len_);
+  if (fd_ >= 0) close(fd_);
+}
+bool Display::open(const char* dev) {
+  fd_ = ::open(dev, O_RDWR | O_CLOEXEC);
+  fb_var_screeninfo v{};
+  fb_fix_screeninfo f{};
+  if (fd_ < 0 || ioctl(fd_, FBIOGET_VSCREENINFO, &v) || ioctl(fd_, FBIOGET_FSCREENINFO, &f)) { logf("display: cannot open %s", dev); return false; }
+  if (v.xres != 240 || v.yres != 320 || v.bits_per_pixel != 16) { logf("display: unexpected %ux%u at %u bit", v.xres, v.yres, v.bits_per_pixel); return false; }
+  // The second page follows the first, except with the driver for command mode panels, which keeps it 256 KB in.
+  constexpr size_t kPage = 240 * 320 * 2;
+  second_ = f.smem_len == 256 * 1024 + kPage ? 256 * 1024 : kPage;
+  flip_ = v.yres_virtual >= 640 && f.smem_len >= second_ + kPage;
+  len_ = f.smem_len;
+  mem_ = (uint8_t*)mmap(nullptr, len_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
+  if (mem_ == MAP_FAILED) { mem_ = nullptr; return false; }
+  return true;
+}
+void Display::rotate(const uint16_t* s, uint16_t* d) {
+  // Work in strips of 8 lines, so that the cache sees each source line only a few times.
+  for (int y0 = 0; y0 < 240; y0 += 8)
+    for (int x = 0; x < 320; x++) {
+      uint16_t* o = d + (319 - x) * 240 + y0;
+      const uint16_t* p = s + y0 * 320 + x;
+      for (int k = 0; k < 8; k++, p += 320) *o++ = *p;
+    }
+}
+void Display::show(const uint16_t* px) {
+  if (!mem_) return;
+  int next = flip_ ? !page_ : 0;
+  rotate(px, (uint16_t*)(mem_ + (next ? second_ : 0)));
+  if (!flip_) return;
+  fb_var_screeninfo v{};
+  if (ioctl(fd_, FBIOGET_VSCREENINFO, &v) == 0) {
+    v.yoffset = next ? 320 : 0;
+    if (ioctl(fd_, FBIOPAN_DISPLAY, &v) == 0) { page_ = next; return; }
+  }
+  flip_ = false;
+  if (next) rotate(px, (uint16_t*)mem_);
+}

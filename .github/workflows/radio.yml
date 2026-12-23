@@ -1,0 +1,138 @@
+name: Squeezebox Radio
+
+on:
+  push:
+    branches: [main]
+    paths: ["radio/**", "installer/**", ".github/workflows/radio.yml"]
+  pull_request:
+    paths: ["radio/**", "installer/**", ".github/workflows/radio.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: radio
+
+jobs:
+  test:
+    name: Tests on a PC
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: radio/third_party
+          key: radio-deps-${{ hashFiles('radio/fetch-deps.sh') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build autoconf automake libtool iproute2
+      - run: ./fetch-deps.sh
+      - run: cmake -B build -G Ninja && ninja -C build
+      - run: build/tests
+      - run: ./airplay-build.sh "" build/third_party/mbedtls "$PWD/build/shairport-sync"
+      - run: sudo tests/e2e.sh build/sbradio
+      - name: Memory checks
+        run: |
+          cmake -B build-san -G Ninja -DSBRADIO_SANITIZE=ON
+          ninja -C build-san sbradio tests
+          build-san/tests
+          cp build/shairport-sync build-san/
+          sudo tests/e2e.sh build-san/sbradio
+
+  device:
+    name: Build for the Radio
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: radio/third_party
+          key: radio-deps-${{ hashFiles('radio/fetch-deps.sh') }}
+      - run: ./build-device.sh
+      - name: Tests on an emulated ARM926
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user
+          sudo ln -s "$PWD" /work
+          qemu-arm -cpu arm926 build-device/tests
+      - uses: actions/upload-artifact@v4  # for the setup app
+        with:
+          name: radio-programs
+          retention-days: 5
+          path: |
+            radio/out/sbradio
+            radio/out/shairport-sync
+            radio/third_party/certifi/certifi/cacert.pem
+
+  setup:
+    name: Setup app on Windows
+    needs: device
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: installer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: radio-programs
+          path: radio
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/go.mod
+          cache-dependency-path: installer/go.sum
+      - run: ./build.sh
+      - run: go vet . && go test .
+      - name: The app shows its page, and puts an image together from the community's download
+        run: |
+          out/SqueezeboxSetup.exe -no-window > url.txt &
+          for i in 1 2 3 4 5 6 7 8 9 10; do [ -s url.txt ] && break; sleep 1; done
+          url=$(tr -d '\r\n' < url.txt)
+          curl -sf "$url" | grep -q "Squeezebox Setup"
+          for i in 1 2 3 4 5 6 7 8 9; do sleep 5; curl -sf "${url}state" > state.json; grep -q '"scans":[1-9]' state.json && break; done
+          cat state.json
+          grep -q '"scans":[1-9]' state.json
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/installer/out/SqueezeboxSetup.exe" -image baby && ls -l custom.baby.*
+      - name: The window opens
+        shell: pwsh
+        run: |
+          Start-Process out/SqueezeboxSetup.exe
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+          [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+          $i.Save("$env:RUNNER_TEMP/window.png")
+          Get-Process SqueezeboxSetup, msedge | Select-Object Name, MainWindowTitle | Format-Table
+          if (-not (Get-Process msedge | Where-Object MainWindowTitle -like '*Squeezebox Setup*')) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-app
+          retention-days: 5
+          path: |
+            installer/out/SqueezeboxSetup.exe
+            ${{ runner.temp }}/window.png
+
+  release:
+    name: Publish the setup app
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, setup]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-app
+          path: app
+      - name: One release for each version number
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^#define SBRADIO_VERSION "\(.*\)"/\1/p' radio/src/app.h)
+          exe=$(find app -name SqueezeboxSetup.exe)
+          gh release view "setup-$v" > /dev/null 2>&1 && exit 0
+          gh release create "setup-$v" "$exe" --title "Squeezebox Setup $v" --target "$GITHUB_SHA" \
+            --notes "Tries, installs and removes the new software on a Squeezebox Radio. How to use it: radio/docs/install.md. Licences and sources: radio/README.md."
