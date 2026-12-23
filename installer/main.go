@@ -276,7 +276,12 @@ func (a *App) look() {
 		if !idle {
 			continue
 		}
-		f := find(context.Background())
+		near, far := home()
+		f := find(context.Background(), near)
+		if len(f) == 0 && len(far) > 0 {
+			a.set(func() { a.scans++ })
+			f = find(context.Background(), far)
+		}
 		a.mu.Lock()
 		a.found, a.scans = f, a.scans+1
 		auto := len(f) == 1 && f[0].Open && !a.noAuto[f[0].Addr] && a.radio == nil && !a.ask && !a.job.Running

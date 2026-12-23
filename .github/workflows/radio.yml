@@ -88,8 +88,8 @@ jobs:
           for i in 1 2 3 4 5 6 7 8 9 10; do [ -s url.txt ] && break; sleep 1; done
           url=$(tr -d '\r\n' < url.txt)
           curl -sf "$url" | grep -q "Squeezebox Setup"
-          sleep 12
-          curl -sf "${url}state" | tee state.json
+          for i in 1 2 3 4 5 6 7 8 9; do sleep 5; curl -sf "${url}state" > state.json; grep -q '"scans":[1-9]' state.json && break; done
+          cat state.json
           grep -q '"scans":[1-9]' state.json
           cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/installer/out/SqueezeboxSetup.exe" -image baby && ls -l custom.baby.*
       - name: The window opens

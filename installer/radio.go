@@ -180,7 +180,7 @@ func (r *Radio) tryOut(options string, progress func(done, total int64)) error {
 }
 
 func (r *Radio) restart() error {
-	_, err := r.run("(sleep 1; /sbin/reboot) > /dev/null 2>&1 < /dev/null &")
+	_, err := r.run("touch /tmp/restarting; (sleep 1; /sbin/reboot) > /dev/null 2>&1 < /dev/null &")
 	return err
 }
 
@@ -380,9 +380,15 @@ func (r *Radio) report() string {
 func back(ctx context.Context, addr, password string, old time.Duration) (*Radio, error) {
 	time.Sleep(old)
 	for end := time.Now().Add(5 * time.Minute); time.Now().Before(end) && ctx.Err() == nil; time.Sleep(3 * time.Second) {
-		if r, err := connect(addr, password); err == nil {
+		r, err := connect(addr, password)
+		if err != nil {
+			continue
+		}
+		// The mark is in the memory disk: while it is there, the device has not gone down yet
+		if _, err = r.run("[ ! -f /tmp/restarting ]"); err == nil {
 			return r, nil
 		}
+		r.Close()
 	}
 	return nil, errors.New("The Squeezebox has not come back yet. Look at its screen; it may only have a new address")
 }
