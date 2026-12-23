@@ -47,9 +47,9 @@ func arpTable() string {
 	return string(b)
 }
 
-// home lists the addresses of the networks this computer is in, at most 1024 for each.
-func home() []string {
-	var out []string
+// home lists the addresses of the networks this computer is in: first the 254 around its own, where a home network
+// has everything, then the rest of larger networks, at most 1024 for each.
+func home() (near, far []string) {
 	nets, _ := net.InterfaceAddrs()
 	for _, a := range nets {
 		n, ok := a.(*net.IPNet)
@@ -61,28 +61,31 @@ func home() []string {
 			continue
 		}
 		ones, _ := n.Mask.Size()
-		if ones < 22 {
-			ones = 22
-		}
+		ones = max(ones, 22)
 		first := ip.Mask(net.CIDRMask(ones, 32))
 		for i := 1; i < 1<<(32-ones)-1; i++ {
-			x := net.IPv4(first[0], first[1], first[2]|byte(i>>8), byte(i)).To4()
-			if !x.Equal(ip) {
-				out = append(out, x.String())
+			x := net.IPv4(first[0], first[1], first[2]|byte(i>>8), first[3]|byte(i)).To4()
+			if x.Equal(ip) {
+				continue
+			}
+			if x[2] == ip[2] {
+				near = append(near, x.String())
+			} else {
+				far = append(far, x.String())
 			}
 		}
 	}
-	return out
+	return near, far
 }
 
 // find looks for Squeezeboxes: every address is asked for an SSH connection, which also makes the operating system
 // learn the hardware address behind it. That shows Squeezeboxes even while their remote login is still off.
-func find(ctx context.Context) []Found {
+func find(ctx context.Context, list []string) []Found {
 	open := map[string]bool{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	slots := make(chan bool, 200)
-	for _, ip := range home() {
+	slots := make(chan bool, 256)
+	for _, ip := range list {
 		if ctx.Err() != nil {
 			break
 		}
@@ -90,7 +93,7 @@ func find(ctx context.Context) []Found {
 		slots <- true
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			d := net.Dialer{Timeout: 1200 * time.Millisecond}
+			d := net.Dialer{Timeout: time.Second}
 			if c, err := d.DialContext(ctx, "tcp", ip+":22"); err == nil {
 				c.Close()
 				mu.Lock()
