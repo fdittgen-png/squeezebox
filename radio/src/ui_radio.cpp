@@ -194,7 +194,7 @@ void NoteScreen::draw(Canvas& c, App& a) {
   auto l = c.wrap(body_, 16, false, 284, 6);
   int y = 118;
   for (auto& s : l) { c.text(18, y, s, 16, theme::text, false, 284, Align::Center); y += 21; }
-  if (!hint_.empty()) c.text(18, 230, hint_, 15, theme::accent, true, 284, Align::Center);
+  if (!hint_.empty()) c.text(18, 230, "Press: " + lower(hint_) + (ok_ ? "   Back: cancel" : ""), 15, theme::accent, true, 284, Align::Center);
 }
 bool NoteScreen::event(const Event& e, App& a) {
   if (e.type == Event::Click && (e.key == Key::Ok || e.key == Key::Play)) {

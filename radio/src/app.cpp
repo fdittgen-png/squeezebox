@@ -12,6 +12,9 @@
 #include <unistd.h>
 
 #include "process.h"
+#if SB_TOUCH
+#include "sink_touch.h"
+#endif
 
 namespace {
 constexpr int kIdleMenuMs = 30000;      // menus give way to what is playing
@@ -82,6 +85,15 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
   if (!cv_.load_fonts(cfg_.share + "/fonts")) logf("ui: fonts missing in %s", cfg_.share.c_str());
   last_input_ = mono_ms();
   load_alarms();
+#if SB_TOUCH
+  setup_outputs();
+  audio_.on_jack = [this] {
+    post([this] {
+      std::string u = usb_output(audio_.sink());
+      toast(u.empty() ? "Sound goes to the built-in outputs" : "Sound goes to " + u, u.empty() ? Icon::Speaker : Icon::Usb);
+    });
+  };
+#else
   audio_.on_jack = [this] {
     post([this] {
       bool h = audio_.headphones();
@@ -98,6 +110,7 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
       refresh_home();
     });
   };
+#endif
   audio_.start();
   hp_ = audio_.headphones();
   vol_ = st_.geti(hp_ ? "vol_hp" : "vol", hp_ ? 20 : 30);
@@ -199,9 +212,9 @@ App::~App() {
   while (trash_) sleep_ms(10);
   audio_.stop();
 }
-std::string App::name() { return st_.get("name", "Squeezebox Radio"); }
+std::string App::name() { return st_.get("name", device::kName); }
 std::string App::mac() {
-  for (const char* f : {"/sys/class/net/eth0/address", "/sys/class/net/eth1/address"}) {
+  for (auto& f : {std::string("/sys/class/net/eth0/address"), strf("/sys/class/net/%s/address", device::kWifi)}) {
     std::string m = trim(read_file(f, 64));
     if (m.size() == 17 && m != "00:00:00:00:00:00") return m;
   }
@@ -233,6 +246,7 @@ void App::step(int max_wait) {
   std::deque<std::function<void()>> q;
   {
     std::unique_lock<std::mutex> l(qm_);
+    if (top() && top()->animated()) max_wait = (int)std::min<int64_t>(max_wait, std::max<int64_t>(0, last_frame_ + device::kFrameMs - mono_ms()));
     if (q_.empty()) qcv_.wait_for(l, std::chrono::milliseconds(max_wait), [&] { return !q_.empty(); });
     q.swap(q_);
   }
@@ -241,7 +255,7 @@ void App::step(int max_wait) {
   if (now - last_tick_ >= 200) { last_tick_ = now; tick(); }
   bool moving = top() && top()->animated();
   if ((toast_until_ && now > toast_until_) || (vol_until_ && now > vol_until_)) { toast_until_ = now > toast_until_ ? 0 : toast_until_; vol_until_ = now > vol_until_ ? 0 : vol_until_; dirty_ = true; }
-  if (dirty_ || (moving && now - last_frame_ >= 60)) {
+  if (dirty_ || (moving && now - last_frame_ >= device::kFrameMs)) {
     dirty_ = false;
     last_frame_ = now;
     render();
@@ -374,11 +388,13 @@ void App::light() {
 
 // ---- Screens ----
 void App::push(std::shared_ptr<Screen> s) {
+  forget_touch();
   s->shown = mono_ms();
   stack_.push_back(std::move(s));
   dirty_ = true;
 }
 void App::back() {
+  forget_touch();
   if (stack_.size() > 1) stack_.pop_back();
   else { show_now(); return; }
   refresh_home();
@@ -432,6 +448,12 @@ const Image* App::image(const std::string& url, int size) {
 void App::render() {
   cv_.no_clip();
   cv_.clear(theme::bg);
+#if SB_TOUCH
+  hots_.clear();
+  if (top()) top()->draw(cv_, *this);
+  draw_overlay();
+  if (cfg_.hardware) disp_.show(cv_.pixels());
+#else
   if (top()) top()->draw(cv_, *this);
   int64_t now = mono_ms();
   if (vol_until_ > now) {
@@ -451,11 +473,15 @@ void App::render() {
     for (size_t i = 0; i < l.size(); i++) cv_.text(66, 230 - h + 26 + 20 * (int)i, l[i], 16, theme::text, true, 228);
   }
   if (cfg_.hardware) disp_.show(cv_.pixels());
+#endif
 }
 
 // ---- Buttons ----
 void App::input(const Event& e0) {
   Event e = e0;
+#if SB_TOUCH
+  if (before_input(e)) return;
+#endif
   last_input_ = mono_ms();
   dirty_ = true;
   if (e.type == Event::Click && (e.key == Key::VolUp || e.key == Key::VolDown)) { e.type = Event::Volume; e.delta = e.key == Key::VolUp ? 1 : -1; }
@@ -494,8 +520,9 @@ void App::input(const Event& e0) {
   if (top() && top()->event(e, *this)) return;
   if (transport(e)) return;
   if (e.type == Event::Turn) { back(); return; }
-  // Held long enough: really off, also without battery. Power switches on again.
-  if (e.type == Event::Hold && e.key == Key::Power && cfg_.hardware) {
+  // Held long enough: really off, also without battery. Power switches on again. The Touch has no button that
+  // could do that.
+  if (!device::kTouch && e.type == Event::Hold && e.key == Key::Power && cfg_.hardware) {
     push(std::make_shared<NoteScreen>("Switching off", "The Radio shuts down. Press the power button to start it again.", Icon::Bolt));
     render();
     st_.flush();
@@ -870,11 +897,12 @@ void App::poll_server() {
       n.source = lms_name_.empty() ? "Music server" : lms_name_;
       n.secs = (int)j["time"].i();
       n.total = (int)j["duration"].i();
+      n.can_seek = n.total > 0;
       n.can_skip = j["playlist_tracks"].i() > 1 || j["remote"].i();
       std::string art = t["artwork_url"].s();
       if (art.empty() && !t["coverid"].s().empty()) art = "/music/" + t["coverid"].s() + "/cover";
       if (art.empty() && !t["artwork_track_id"].s().empty()) art = "/music/" + t["artwork_track_id"].s() + "/cover";
-      n.image = l.art_url(art, 120);
+      n.image = l.art_url(art, device::kTouch ? 148 : 120);
       lms_url_ = t["url"].s();
       if (n.title != lms_now_.title || n.playing != lms_now_.playing || n.secs != lms_now_.secs || n.image != lms_now_.image) { dirty_ = true; }
       lms_now_ = n;
@@ -971,6 +999,7 @@ NowPlaying App::now() {
       n.image = blu_st_.image;
       n.secs = blu_st_.secs + (n.playing ? (int)((mono_ms() - blu_at_) / 1000) : 0);
       n.total = blu_st_.total;
+      n.can_seek = n.total > 0;
       n.can_skip = true;
       if (!blu_st_.ok && blu_at_) n.error = "The player does not answer";
       break;

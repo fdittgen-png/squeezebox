@@ -8,6 +8,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "device.h"
+
 // ---- Discovery ----
 SlimServer slim_parse_reply(const std::string& p, const std::string& ip) {
   SlimServer s;
@@ -219,8 +221,9 @@ void SlimPlayer::session(Conn& c) {
   be(b, 0, 2);
   be(b, bytes_, 8);
   b += "EN";
-  b += "Model=baby,ModelName=Squeezebox Radio,Firmware=8.0.1-sbradio,Balance=0,ImmediateCrossfade,test,AccuratePlayPoints=1,"
-       "MaxSampleRate=48000,flc,ogg,ops,aac,mp3,pcm";
+  b += strf("Model=%s,ModelName=%s,", device::kSlimModel, device::kName);
+  b += "Firmware=8.0.1-sbradio,Balance=0,ImmediateCrossfade,test,AccuratePlayPoints=1,"
+       "MaxSampleRate=" + std::to_string(device::kMaxRate) + ",flc,ogg,ops,aac,mp3,pcm";
   send(c, "HELO", b);
   int64_t heard = mono_ms();
   std::string buf;

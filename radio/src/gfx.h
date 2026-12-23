@@ -36,7 +36,7 @@ struct Image {
 
 enum class Icon { Radio, Music, Star, StarFull, Gear, LineIn, AirPlay, Speaker, Play, Pause, Search, Globe, Wifi, Battery, Bolt, Alarm, Moon, Back, Next, Prev,
                   Check, Chevron, Mute, Headphone, Flame, Tag, Pin, Folder, Info, Lock, Plus, Delete, Bluos,
-                  Card, Usb, Picture, Shuffle, Repeat, Close, More, Power, Minus, Disc, Person, Queue, Eject, Keyboard, Shift, Count };
+                  Home, Volume, Card, Usb, Picture, Shuffle, Repeat, Close, More, Power, Minus, Disc, Person, Queue, Eject, Keyboard, Shift, Count };
 enum class Align { Left, Center, Right };
 
 class Canvas {
