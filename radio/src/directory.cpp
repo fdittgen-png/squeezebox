@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <set>
 
 #include "net.h"
 
@@ -93,7 +94,55 @@ std::vector<Station> Directory::parse(const Json& list) {
   return out;
 }
 static const char* kTail = "&order=clickcount&reverse=true&hidebroken=true&limit=150";
-std::vector<Station> Directory::search(const std::string& t, std::string* err) { Json j; return query("/json/stations/search?name=" + url_encode(t) + kTail, j, err) ? parse(j) : std::vector<Station>(); }
+// The directory compares letter by letter, and people do not write names as it does. "radio grand sud" has to find
+// "Grand Sud FM", and "rtl2" also "RTL 2".
+std::vector<std::string> Directory::spellings(const std::string& t) {
+  std::vector<std::string> words, out;
+  for (auto& w : split(t, ' ')) if (!w.empty()) words.push_back(w);
+  auto add = [&](const std::string& s) { if (!s.empty() && std::find(out.begin(), out.end(), s) == out.end()) out.push_back(s); };
+  auto join = [](const std::vector<std::string>& v) { std::string r; for (auto& w : v) r += (r.empty() ? "" : " ") + w; return r; };
+  auto digit = [](char c) { return c >= '0' && c <= '9'; };
+  auto letter = [](char c) { return isalpha((unsigned char)c) || (c & 128); };
+  add(join(words));
+  std::vector<std::string> core;
+  for (auto& w : words) { std::string n = norm(w); if (n != "radio" && n != "fm" && n != "webradio" && n != "live") core.push_back(w); }
+  std::string c = join(core), apart, together;
+  add(c);
+  for (size_t i = 0; i < c.size(); i++) {
+    if (i && ((letter(c[i - 1]) && digit(c[i])) || (digit(c[i - 1]) && letter(c[i])))) apart += ' ';
+    apart += c[i];
+    bool gap = c[i] == ' ' && i && i + 1 < c.size() && ((letter(c[i - 1]) && digit(c[i + 1])) || (digit(c[i - 1]) && letter(c[i + 1])));
+    if (!gap) together += c[i];
+  }
+  add(apart);
+  add(together);
+  return out;
+}
+std::vector<Station> Directory::search(const std::string& t, std::string* err) {
+  Json all;
+  all.type = Json::Arr;
+  std::set<std::string> have;
+  std::string e;
+  bool any = false;
+  auto take = [&](const std::string& what, const std::string& text) {
+    Json j;
+    if (!query("/json/stations/search?" + what + "=" + url_encode(text) + kTail, j, &e)) return;
+    any = true;
+    for (auto& x : j.arr) if (have.insert(x["stationuuid"].s()).second) all.arr.push_back(x);
+  };
+  auto names = spellings(t);
+  for (auto& n : names) take("name", n);
+  // Most listened to first, whatever the spelling was
+  std::stable_sort(all.arr.begin(), all.arr.end(), [](const Json& a, const Json& b) { return a["clickcount"].i() > b["clickcount"].i(); });
+  if (!names.empty()) {  // then a genre or a city
+    std::string w = names.back();
+    for (auto& c : w) if (c >= 'A' && c <= 'Z') c += 32;
+    take("tag", w);
+    take("state", w);
+  }
+  if (!any && err) *err = e;
+  return parse(all);
+}
 std::vector<Station> Directory::top(const std::string& cc, std::string* err) { Json j; return query("/json/stations/search?" + (cc.empty() ? "" : "countrycode=" + cc) + kTail, j, err) ? parse(j) : std::vector<Station>(); }
 std::vector<Station> Directory::genre(const std::string& t, std::string* err) { Json j; return query("/json/stations/search?tag=" + url_encode(t) + kTail, j, err) ? parse(j) : std::vector<Station>(); }
 void Directory::clicked(const std::string& uuid) { Json j; if (!uuid.empty()) query("/json/url/" + url_encode(uuid), j, nullptr); }

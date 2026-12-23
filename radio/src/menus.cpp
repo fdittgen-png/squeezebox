@@ -117,7 +117,7 @@ void App::open_local(const std::string& title, const std::string& key) {
   push(s);
 }
 void App::open_search() {
-  push(std::make_shared<TextScreen>("Search for a station", false, "", [this](std::string t) {
+  push(std::make_shared<TextScreen>("Station, city or genre", false, "", [this](std::string t) {
     t = trim(t);
     if (t.empty()) return;
     stack_.pop_back();

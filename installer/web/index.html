@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Squeezebox Setup</title>
+<style>
+:root { --bg: #f6f5f2; --card: #fff; --ink: #1b1a17; --soft: #6b675e; --line: #e2dfd7; --accent: #f9ae1f; --accent-ink: #1b1a17; --bad: #a3271b; --good: #23703a }
+@media (prefers-color-scheme: dark) { :root { --bg: #0e0e0e; --card: #1b1b1b; --ink: #f4f2ed; --soft: #a5a198; --line: #34322e; --bad: #ff8f80; --good: #7fd498 } }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif }
+main { max-width: 620px; margin: 0 auto; padding: 40px 24px }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 8px; font-weight: 600 }
+p { margin: 0 0 14px }
+.soft { color: var(--soft) }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin: 20px 0 }
+.card > :last-child { margin-bottom: 0 }
+.dev { display: flex; justify-content: space-between; align-items: baseline; gap: 16px }
+.dev b { font-size: 18px; font-weight: 600 }
+ol, ul { margin: 0 0 14px; padding-left: 22px } li { margin: 4px 0 }
+button { font: inherit; font-weight: 600; border-radius: 9px; padding: 11px 18px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--accent-ink) }
+button.text { border: 0; padding: 4px 0; font-weight: 400; color: var(--soft); text-decoration: underline; text-underline-offset: 3px }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 18px }
+input { font: inherit; padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); min-width: 0; flex: 1 }
+.bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 14px 0 6px }
+.bar i { display: block; height: 100%; width: 30%; background: var(--accent); border-radius: 4px }
+.bar.wait i { animation: go 1.6s ease-in-out infinite alternate }
+@keyframes go { from { margin-left: 0 } to { margin-left: 70% } }
+@media (prefers-reduced-motion: reduce) { .bar.wait i { animation: none; width: 100%; opacity: .5 } }
+.bad { color: var(--bad) } .good { color: var(--good) }
+summary { cursor: pointer; color: var(--soft) } details { margin-top: 20px }
+.path { overflow-wrap: anywhere; font-family: Consolas, monospace; font-size: 14px }
+</style>
+<main id="m" aria-live="polite"></main>
+<script>
+'use strict';
+const m = document.getElementById('m');
+let state = null, shown = '', page = '', note = '', lost = 0;
+
+// Builds elements; text is always set as text.
+function el(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) k === 'click' ? e.addEventListener('click', v) : e.setAttribute(k, v);
+  for (const k of kids.flat()) if (k) e.append(k);
+  return e;
+}
+const p = (t, c) => el('p', c ? {class: c} : {}, t);
+const button = (t, f, c) => el('button', {class: c || '', click: f}, t);
+async function call(what, data) {
+  note = '';
+  try {
+    const r = await fetch(what, {method: 'POST', body: JSON.stringify(data || {})});
+    if (!r.ok) note = await r.text();
+  } catch { }
+  page = '';
+  await poll();
+}
+const go = n => () => { page = n; draw(); };
+
+const steps = () => el('div', {class: 'card'},
+  p('On the Squeezebox, switch on the way in for this app. This is needed once.'),
+  el('ol', {},
+    el('li', {}, 'Make sure it is on and in the same Wi-Fi or network as this computer.'),
+    el('li', {}, 'Open Settings, then Advanced, then Remote Login.', el('br'),
+      el('span', {class: 'soft'}, 'German: Einstellungen, Erweitert, Remote-Anmeldung. French: Paramètres, Avancé, Connexion à distance.')),
+    el('li', {}, 'Tick Enable SSH. You do not need to write anything down.')),
+  p('This window goes on by itself as soon as the Squeezebox can be reached.', 'soft'));
+
+function byHand() {
+  const i = el('input', {placeholder: '192.168.1.23', 'aria-label': 'Address of the Squeezebox', id: 'addr'});
+  const f = el('form', {class: 'row'}, i, button('Connect', null));
+  f.addEventListener('submit', e => { e.preventDefault(); if (i.value.trim()) call('connect', {addr: i.value.trim()}); });
+  return el('details', {}, el('summary', {}, 'It is not found'),
+    p('With Enable SSH ticked, the Squeezebox shows its IP address on the same screen, four numbers with dots. Enter it here.', 'soft'), f);
+}
+
+function search() {
+  const f = state.found || [], open = f.filter(x => x.open);
+  const closed = f.filter(x => !x.open);
+  return [
+    el('h1', {}, open.length ? 'Which one?' : closed.length ? 'Found it, but it does not let this app in yet' : 'Looking for your Squeezebox'),
+    open.length ? p('More than one Squeezebox can be reached. Choose the one to work on.', 'soft')
+      : p(closed.length ? 'A Squeezebox answers at ' + closed.map(x => x.addr).join(' and ') + '.' : 'This looks through your home network and repeats until something is found.', 'soft'),
+    !open.length && el('div', {class: 'bar wait'}, el('i')),
+    open.length ? el('div', {class: 'row'}, open.map(x => button(x.addr, () => call('connect', {addr: x.addr}), 'main'))) : steps(),
+    byHand(), about()];
+}
+
+function password() {
+  const i = el('input', {type: 'password', 'aria-label': 'Password', id: 'pw'});
+  const f = el('form', {class: 'row'}, i, el('button', {class: 'main'}, 'Continue'));
+  f.addEventListener('submit', e => { e.preventDefault(); call('connect', {addr: state.addr, password: i.value}); });
+  return [el('h1', {}, 'The password was changed on this Squeezebox'),
+    p('Enter the password that was set for Remote Login at ' + state.addr + '.', 'soft'), f,
+    el('div', {class: 'row'}, button('Search again', () => call('leave'), 'text'))];
+}
+
+// How to call the device in a sentence
+const it = () => state.radio && state.radio.id === 'fab4' ? 'Touch' : 'Radio';
+const names = {try: 'Starting the trial', end: 'Ending the trial', install: 'Installing', back: 'Going back to the original software', report: 'Saving a report'};
+function working() {
+  const j = state.job, known = j.total > 0;
+  const bar = el('i');
+  if (known) bar.style.width = Math.round(100 * j.done / j.total) + '%';
+  return [el('h1', {}, names[j.name]),
+    el('div', {class: known ? 'bar' : 'bar wait'}, bar),
+    p(j.step + (known ? ', ' + Math.round(100 * j.done / j.total) + ' %' : '')),
+    (j.name === 'install' || j.name === 'back') && p('Please keep the ' + it() + ' plugged in and leave this window open. It takes a few minutes.', 'soft')];
+}
+
+const device = () => el('div', {class: 'card'},
+  el('div', {class: 'dev'}, el('b', {}, state.radio.name), el('span', {class: 'soft'}, state.radio.addr.replace(/:22$/, ''))),
+  p(state.radio.trial ? 'The new software is running as a trial. ' + state.radio.version + ' is installed.'
+    : state.radio.ours ? 'The new software is installed.' : 'Original software ' + state.radio.version, 'soft'));
+
+const about = () => el('p', {class: 'soft', style: 'margin-top:36px;font-size:14px'}, el('a', {href: 'https://github.com/fdittgen-png/squeezebox/tree/main/radio#licences', target: '_blank', rel: 'noreferrer', style: 'color:inherit'}, 'Source code and licences'), '. This is a community project, not a product of Logitech.');
+const foot = () => el('div', {class: 'row'}, button('Save a report', () => call('report'), 'text'), button('Another Squeezebox', () => call('leave'), 'text'));
+
+function failed() {
+  return [el('h1', {}, 'That did not work'), p(state.job.error + '.', 'bad'),
+    state.job.name === 'install' && p('If the new software was not completely in place, the ' + it() + ' still starts with the software it had.', 'soft'),
+    el('div', {class: 'row'}, button('Continue', () => call('clear'), 'main'), state.job.name !== 'report' && button('Save a report', () => call('report')))];
+}
+
+function main() {
+  const r = state.radio, j = state.job;
+  if (page === 'install') return [el('h1', {}, 'Install on this ' + it() + '?'),
+    p('The new software is written next to the old one, compared, and only then switched over. The old one stays on the ' + it() + ' as a backup.'),
+    p('Nobody has installed this version on a real ' + it() + ' before. Changing firmware can, in the worst case, leave a device that no longer starts. Run the trial first and install only if everything worked.'),
+    el('ul', {}, el('li', {}, 'Keep the ' + it() + ' plugged in the whole time.'), el('li', {}, 'This computer needs the internet: it fetches about 20 MB of original parts.'),
+      el('li', {}, 'Your Wi-Fi settings are kept.')),
+    el('div', {class: 'row'}, button('Install', () => call('install'), 'main'), button('Cancel', go('')))];
+  if (page === 'original') return [el('h1', {}, 'Back to the original software?'),
+    p('The ' + it() + ' returns to the original software and restarts. Settings and presets of the new software stay stored, in case you come back.'),
+    el('div', {class: 'row'}, button('Go back', () => call('original'), 'main'), button('Cancel', go('')))];
+  if (j.result === 'report') return [el('h1', {}, 'The report is saved'), p(j.hint, 'path'),
+    p('It holds technical details of the ' + it() + ' and its last messages, among them names of stations and devices in your network, but no passwords. Nothing was sent anywhere.', 'soft'),
+    el('div', {class: 'row'}, button('Done', () => call('clear'), 'main'))];
+  if (r.trial) return [el('h1', {}, 'The trial is running'),
+    p('Nothing was installed. Take your time and try it on the ' + it() + '.'),
+    el('div', {class: 'card'}, el('ul', {}, [
+      'Is the picture clear and the right way up?',
+      ...(it() === 'Touch' ? [
+        'Touch the tiles, scroll a list with your finger, hold a line.',
+        'Choose Radio and play a station. Is the sound clean at every socket that you use: analogue, optical, coaxial, USB?',
+        'Use the remote control: the arrows, the numbers, the volume.',
+        'Put in an SD card or a USB drive with music. It appears on the start screen as My music.',
+      ] : [
+        'Turn and press the big knob. Turn and press the volume knob.',
+        'Choose Radio and play a station. Is the sound clean?',
+        'Press every button once: the six presets, back, pause, previous, next, add, home, alarm.',
+        'Plug in headphones, if you have some.',
+      ])].map(t => el('li', {}, t)))),
+    el('div', {class: 'row'}, button('It works, install it', go('install'), 'main'), button('End the trial', () => call('end'))),
+    el('details', {}, el('summary', {}, 'Something is wrong'),
+      it() === 'Radio' && p('No sound, or only noise: start again with plainer sound output.'),
+      it() === 'Radio' && el('div', {class: 'row'}, button('Try with 16 bit sound', () => call('try16'))),
+      p((it() === 'Radio' ? 'Anything else: save' : 'Save') + ' a report, and describe what you saw or heard. Unplugging the ' + it() + '' + (it() === 'Radio' ? ', and its battery if it has one,' : '') + ' always ends the trial.')),
+    foot()];
+  const head = j.result === 'installed' ? [el('h1', {}, 'Installed'), p('The ' + it() + ' has restarted with the new software.', 'good')]
+    : j.result === 'original' ? [el('h1', {}, 'The original software is back'), p('The ' + it() + ' has restarted with it.', 'good')]
+    : j.result === 'ended' ? [el('h1', {}, 'The trial has ended'), p('The ' + it() + ' has restarted with the software that is installed.', 'good')]
+    : [el('h1', {}, r.ours ? 'Connected' : 'Try the new software'),
+       p(r.ours ? 'You can update the ' + it() + ' or go back to the original software.' : 'The trial runs from its memory. Nothing is installed, and a restart brings everything back as it was.', 'soft')];
+  if (r.ours) return [...head, device(), el('div', {class: 'row'},
+      r.ours !== r.offer && button('Update', go('install'), 'main'),
+      r.ours === r.offer && p('This is the newest version that this app has.', 'soft')),
+    el('div', {class: 'row'}, button('Back to the original software', go('original'))), foot()];
+  return [...head, device(), el('div', {class: 'row'}, button('Start the trial', () => call('try'), 'main'), button('Install', go('install'))), foot()];
+}
+
+function draw() {
+  if (!state) return;
+  const key = JSON.stringify([state.radio, state.addr, state.ask, state.job, state.radio ? 0 : state.found, page, note]);
+  if (key === shown) return;
+  const was = document.activeElement && document.activeElement.id, text = was && document.activeElement.value;
+  const opened = !state.radio && !state.ask && m.querySelector('details[open]');
+  shown = key;
+  const v = state.job.running ? working() : state.job.error ? failed() : state.radio ? main() : state.ask ? password() : search();
+  m.replaceChildren(...[note && p(note, 'bad'), ...v].flat().filter(Boolean));
+  if (opened && m.querySelector('details')) m.querySelector('details').open = true;
+  const back = was && document.getElementById(was);
+  if (back) { back.value = text; back.focus(); }
+}
+async function poll() {
+  try {
+    state = await (await fetch('state')).json();
+    lost = 0;
+    draw();
+  } catch {
+    if (++lost === 4) { shown = ''; m.replaceChildren(el('h1', {}, 'The app has ended'), p('Close this window and start Squeezebox Setup again.')); }
+  }
+}
+poll();
+setInterval(poll, 700);
+</script>
+</html>

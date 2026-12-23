@@ -11,6 +11,7 @@ struct Station {
 };
 class Directory {
  public:
+  static std::vector<std::string> spellings(const std::string& text);
   std::vector<Station> search(const std::string& text, std::string* err);
   std::vector<Station> top(const std::string& country_code, std::string* err);  // empty: world wide
   std::vector<Station> genre(const std::string& tag, std::string* err);

@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cstring>
 
-#include "aacdecoder_lib.h"
+extern "C" {
+#include "libavcodec/avcodec.h"
+#include "libavutil/channel_layout.h"
+}
 #include "ivorbiscodec.h"
 #include "mad.h"
 #include "opus.h"
@@ -137,65 +140,194 @@ class Mp3 : public Decoder {
 };
 
 // ---- AAC, HE-AAC ----
+struct Bits {  // most significant bit first; zeros after the end
+  const uint8_t* p;
+  size_t n, i = 0;
+  uint32_t get(int k) { uint32_t v = 0; while (k--) { v = v << 1 | (i < n * 8 ? p[i / 8] >> (7 - i % 8) & 1 : 0); i++; } return v; }
+  bool over() const { return i > n * 8; }
+};
+struct AscInfo { int type = 0; bool sbr = false, ps = false, ok = false; };
+// AudioSpecificConfig: moves b to its end. Extensions that are signalled backwards compatibly are left to the decoder.
+AscInfo read_asc(Bits& b) {
+  AscInfo a;
+  auto type = [&] { int t = b.get(5); return t == 31 ? 32 + (int)b.get(6) : t; };
+  auto rate = [&] { if (b.get(4) == 15) b.get(24); };
+  a.type = type();
+  rate();
+  int ch = b.get(4);
+  if (a.type == 5 || a.type == 29) { a.sbr = true; a.ps = a.type == 29; rate(); a.type = type(); }
+  if (a.type != 1 && a.type != 2 && a.type != 4) return a;
+  b.get(1);
+  if (b.get(1)) b.get(14);
+  bool ext = b.get(1);
+  if (!ch) {  // program config element
+    b.get(10);
+    int f = b.get(4), s = b.get(4), k = b.get(4), l = b.get(2), d = b.get(3), c = b.get(4);
+    if (b.get(1)) b.get(4);
+    if (b.get(1)) b.get(4);
+    if (b.get(1)) b.get(3);
+    for (int i = 0; i < f + s + k + c; i++) b.get(5);
+    for (int i = 0; i < l + d; i++) b.get(4);
+    while (b.i % 8 && !b.over()) b.get(1);
+    for (int i = b.get(8); i > 0 && !b.over(); i--) b.get(8);
+  }
+  if (ext) b.get(1);
+  a.ok = !b.over();
+  return a;
+}
+
 class Aac : public Decoder {
  public:
   enum Kind { Adts, Latm, Raw };
   Aac(Reader* r, Kind k, const std::vector<uint8_t>& asc = {}) : r_(r), kind_(k) {
     codec = "AAC";
-    h_ = aacDecoder_Open(k == Adts ? TT_MP4_ADTS : k == Latm ? TT_MP4_LOAS : TT_MP4_RAW, 1);
-    if (!h_) return;
-    aacDecoder_SetParam(h_, AAC_PCM_MAX_OUTPUT_CHANNELS, 2);
-    aacDecoder_SetParam(h_, AAC_PCM_LIMITER_ENABLE, 1);
-    if (!asc.empty()) {
-      UCHAR* a = (UCHAR*)asc.data();
-      UINT n = (UINT)asc.size();
-      if (aacDecoder_ConfigRaw(h_, &a, &n) != AAC_DEC_OK) { aacDecoder_Close(h_); h_ = nullptr; }
+    av_log_set_level(AV_LOG_QUIET);
+    pkt_ = av_packet_alloc();
+    fr_ = av_frame_alloc();
+    if (k == Adts || !asc.empty()) open(asc);
+  }
+  ~Aac() override {
+    avcodec_free_context(&c_);
+    av_packet_free(&pkt_);
+    av_frame_free(&fr_);
+  }
+  // One access unit, for ADTS with its header. What comes out is appended.
+  void unit(const uint8_t* p, size_t n, PcmBlock& o) {
+    if (!c_ || !n) return;
+    buf_.assign(p, p + n);
+    buf_.resize(n + AV_INPUT_BUFFER_PADDING_SIZE);
+    pkt_->data = buf_.data();
+    pkt_->size = (int)n;
+    if (avcodec_send_packet(c_, pkt_) < 0) { bad_++; return; }
+    while (avcodec_receive_frame(c_, fr_) >= 0) {
+      if (fr_->format != AV_SAMPLE_FMT_S32P || fr_->sample_rate <= 0 || fr_->nb_samples <= 0) continue;
+      bad_ = 0;
+      o.rate = fr_->sample_rate;
+      codec = c_->profile == AV_PROFILE_AAC_HE || c_->profile == AV_PROFILE_AAC_HE_V2 ? "HE-AAC" : "AAC";
+      int now = (int)((int64_t)n * 8 * fr_->sample_rate / fr_->nb_samples / 100);
+      avg_ = avg_ ? avg_ + (now - avg_) / 32 : now;
+      bitrate = (avg_ + 5) / 10;
+      mix(o);
     }
   }
-  ~Aac() override { if (h_) aacDecoder_Close(h_); }
-  bool frame(PcmBlock& o) {  // one frame out of what was filled in; false when more data is needed
-    AAC_DECODER_ERROR e = aacDecoder_DecodeFrame(h_, pcm_, sizeof pcm_ / sizeof pcm_[0], 0);
-    if (e == AAC_DEC_NOT_ENOUGH_BITS) return false;
-    if (e != AAC_DEC_OK) { bad_++; return e != AAC_DEC_TRANSPORT_SYNC_ERROR; }
-    CStreamInfo* i = aacDecoder_GetStreamInfo(h_);
-    if (!i || i->sampleRate <= 0 || i->numChannels <= 0) return true;
-    bad_ = 0;
-    if (i->bitRate > 0) bitrate = (i->bitRate + 500) / 1000;
-    codec = i->sampleRate > i->aacSampleRate || i->extAot == AOT_PS ? "HE-AAC" : "AAC";
-    o.rate = i->sampleRate;
-    push16(o, pcm_, i->frameSize, i->numChannels);
-    return true;
-  }
-  void fill(const uint8_t* p, size_t n) {
-    UCHAR* b = (UCHAR*)p;
-    UINT sz = (UINT)n, valid = (UINT)n;
-    aacDecoder_Fill(h_, &b, &sz, &valid);
-  }
   bool decode(PcmBlock& o) override {
-    if (!h_) return false;
     while (bad_ < 500) {
       size_t at = o.lr.size();
-      if (frame(o)) { if (o.lr.size() > at) return true; continue; }
-      if (!r_->size() && !r_->need(1)) return false;
+      const int head = kind_ == Adts ? 7 : 3;
+      if (!r_->need(head)) return false;
+      const uint8_t* p = r_->data();
       // HLS and some servers put ID3 tags between frames.
-      if (r_->size() >= 3 && !memcmp(r_->data(), "ID3", 3) && r_->need(10)) { r_->discard(id3_size(r_->data())); continue; }
-      UCHAR* b = (UCHAR*)r_->data();
-      UINT sz = (UINT)r_->size(), valid = sz;
-      aacDecoder_Fill(h_, &b, &sz, &valid);
-      r_->skip(sz - valid);
-      if (valid == sz) bad_++;
+      if (!memcmp(p, "ID3", 3) && r_->need(10)) { r_->discard(id3_size(r_->data())); continue; }
+      size_t n = length(p);
+      if (!n) { lost(); continue; }
+      // Something that looks like a header can be found within the sound: until one has worked, the next must follow.
+      if (!synced_ && r_->need(n + head) && !length(r_->data() + n)) { lost(); continue; }
+      if (!r_->need(n)) return false;
+      synced_ = true;
+      if (kind_ == Adts) unit(r_->data(), n, o); else loas(r_->data() + 3, n - 3, o);
+      r_->skip(n);
+      if (o.lr.size() > at) return true;
     }
     return false;
   }
-  bool ok() const { return h_; }
+  bool ok() const { return c_; }
   std::unique_ptr<Reader> own;
 
  private:
+  void open(const std::vector<uint8_t>& asc) {
+    avcodec_free_context(&c_);
+    const AVCodec* d = avcodec_find_decoder_by_name("aac_fixed");
+    if (!d || !(c_ = avcodec_alloc_context3(d))) return;
+    c_->thread_count = 1;
+    if (!asc.empty()) {
+      c_->extradata = (uint8_t*)av_mallocz(asc.size() + AV_INPUT_BUFFER_PADDING_SIZE);
+      if (c_->extradata) { memcpy(c_->extradata, asc.data(), asc.size()); c_->extradata_size = (int)asc.size(); }
+    }
+    if (avcodec_open2(c_, d, nullptr) < 0) avcodec_free_context(&c_);
+  }
+  size_t length(const uint8_t* p) const {  // of the whole frame, 0 when none starts here
+    if (kind_ == Adts) {
+      size_t n = (p[3] & 3) << 11 | p[4] << 3 | p[5] >> 5;
+      return p[0] == 0xFF && (p[1] & 0xF6) == 0xF0 && (p[2] >> 2 & 15) < 13 && n > 7 ? n : 0;
+    }
+    return p[0] == 0x56 && (p[1] & 0xE0) == 0xE0 ? 3 + ((p[1] & 31) << 8 | p[2]) : 0;
+  }
+  void lost() { synced_ = false; r_->skip(1); if (++junk_ % 256 == 0) bad_++; }
+  // AudioMuxElement with one program and one layer, which is all that broadcasters use
+  void loas(const uint8_t* p, size_t n, PcmBlock& o) {
+    Bits b{p, n};
+    if (!b.get(1)) {
+      bool v1 = b.get(1);
+      if (v1 && b.get(1)) { bad_++; return; }
+      auto value = [&] { uint32_t v = 0; for (int k = b.get(2) + 1; k > 0; k--) v = v << 8 | b.get(8); return v; };
+      if (v1) value();
+      b.get(1);
+      frames_ = b.get(6) + 1;
+      if (b.get(4) || b.get(3)) { bad_++; return; }
+      size_t len = v1 ? value() : 0, from = b.i;
+      AscInfo a = read_asc(b);
+      if (!a.ok || b.i - from > 512 || (v1 && b.i - from > len)) { bad_++; return; }
+      if (v1) b.i = from + len; else len = b.i - from;
+      if (len > 512) { bad_++; return; }
+      std::vector<uint8_t> asc((len + 7) / 8);
+      Bits c{p, n, from};
+      for (size_t i = 0; i < len; i++) asc[i / 8] |= c.get(1) << (7 - i % 8);
+      if (b.get(3)) { bad_++; return; }  // frame lengths in another form
+      b.get(8);
+      if (b.get(1)) { if (v1) value(); else while (!b.over()) { bool more = b.get(1); b.get(8); if (!more) break; } }
+      if (b.get(1)) b.get(8);
+      if (asc != asc_ || !c_) { asc_ = asc; open(asc); }
+    }
+    std::vector<uint8_t> u;
+    for (int f = 0; c_ && f < frames_ && !b.over(); f++) {
+      size_t len = 0;
+      for (uint32_t t = 255; t == 255 && !b.over();) len += t = b.get(8);
+      if (b.i + len * 8 > n * 8) { bad_++; return; }
+      u.resize(len);
+      for (auto& x : u) x = b.get(8);
+      unit(u.data(), u.size(), o);
+    }
+  }
+  // Two channels out of any number. Full scale is 2^29 here, see ffmpeg-build.sh.
+  void mix(PcmBlock& o) {
+    int ch = std::min(fr_->ch_layout.nb_channels, 8), n = fr_->nb_samples;
+    size_t at = o.lr.size();
+    o.lr.resize(at + n * 2);
+    int32_t* d = &o.lr[at];
+    auto in = [&](int c) { return (const int32_t*)fr_->extended_data[c]; };
+    if (ch <= 2) {
+      const int32_t *l = in(0), *r = in(ch - 1);
+      for (int i = 0; i < n; i++) { *d++ = l[i] >> 2; *d++ = r[i] >> 2; }
+      return;
+    }
+    int l[8], r[8];  // in 1/256, and 3 dB less in the end; the limiter takes care of the rare peak above full scale
+    for (int c = 0; c < ch; c++) {
+      l[c] = r[c] = 0;
+      switch (av_channel_layout_channel_from_index(&fr_->ch_layout, c)) {
+        case AV_CHAN_FRONT_LEFT: l[c] = 256; break;
+        case AV_CHAN_FRONT_RIGHT: r[c] = 256; break;
+        case AV_CHAN_FRONT_CENTER: case AV_CHAN_BACK_CENTER: l[c] = r[c] = 181; break;
+        case AV_CHAN_LOW_FREQUENCY: break;
+        case AV_CHAN_BACK_LEFT: case AV_CHAN_SIDE_LEFT: case AV_CHAN_FRONT_LEFT_OF_CENTER: l[c] = 181; break;
+        case AV_CHAN_BACK_RIGHT: case AV_CHAN_SIDE_RIGHT: case AV_CHAN_FRONT_RIGHT_OF_CENTER: r[c] = 181; break;
+        default: break;
+      }
+    }
+    for (int i = 0; i < n; i++) {
+      int64_t a = 0, b = 0;
+      for (int c = 0; c < ch; c++) { int32_t v = in(c)[i] >> 2; a += (int64_t)v * l[c]; b += (int64_t)v * r[c]; }
+      *d++ = (int32_t)(a / 362);
+      *d++ = (int32_t)(b / 362);
+    }
+  }
   Reader* r_;
   Kind kind_;
-  HANDLE_AACDECODER h_ = nullptr;
-  INT_PCM pcm_[2048 * 8];
-  int bad_ = 0;
+  AVCodecContext* c_ = nullptr;
+  AVPacket* pkt_ = nullptr;
+  AVFrame* fr_ = nullptr;
+  std::vector<uint8_t> buf_, asc_;
+  int bad_ = 0, junk_ = 0, avg_ = 0, frames_ = 1;
+  bool synced_ = false;
 };
 
 // ---- MP4: a file with its index first, or fragments as in HLS ----
@@ -204,10 +336,6 @@ class Mp4 : public Decoder {
   explicit Mp4(ByteSource& s) : r_(s) { codec = "AAC"; }
   bool decode(PcmBlock& o) override {
     for (;;) {
-      if (aac_) {
-        size_t at = o.lr.size();
-        while (aac_->frame(o)) if (o.lr.size() > at) { codec = aac_->codec; bitrate = aac_->bitrate; return true; }
-      }
       if (in_mdat_) {
         if (next_ >= sizes_.size()) { in_mdat_ = false; if (!r_.discard(mdat_left_)) return false; continue; }
         uint32_t skip = 0, n = sizes_[next_];
@@ -215,10 +343,14 @@ class Mp4 : public Decoder {
         next_++;
         if ((uint64_t)n + skip > mdat_left_ || n > (1 << 20)) return false;
         if (!r_.discard(skip) || !r_.need(n)) return false;
-        aac_->fill(r_.data(), n);
+        size_t at = o.lr.size();
+        aac_->unit(r_.data(), n, o);
         r_.skip(n);
         mdat_left_ -= n + skip;
-        continue;
+        if (o.lr.size() == at) continue;
+        codec = aac_->codec;
+        bitrate = aac_->bitrate;
+        return true;
       }
       if (!r_.need(8)) return false;
       uint64_t sz = be(r_.data(), 4);
