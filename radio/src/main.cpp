@@ -64,7 +64,7 @@ int main(int argc, char** argv) {
     else if (a == "--script") scr = val();
     else if (a == "--play") play = val();
     else if (a == "--syslog") { g_syslog = true; openlog("sbradio", 0, LOG_DAEMON); }
-    else if (a == "--restore") { Audio::restore(c.audio); Display d; d.open(); return 0; }
+    else if (a == "--restore") { Sink::restore(c.audio); Display d; d.open(); return 0; }
     else if (a == "--version") { puts(SBRADIO_VERSION); return 0; }
     else return usage();
   }

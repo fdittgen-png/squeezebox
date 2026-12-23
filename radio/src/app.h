@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "airplay.h"
+#include "alsa.h"
 #include "audio.h"
 #include "bluos.h"
 #include "directory.h"

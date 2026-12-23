@@ -1,12 +1,23 @@
-// Drawing on the Radio's 320 x 240 display: text, icons, pictures. Everything is anti-aliased and drawn into
+// Drawing: text, icons, pictures. Everything is anti-aliased and drawn into
 // memory; only finished frames reach the panel.
 #pragma once
+#include "device.h"
 #include "util.h"
 
 struct Color {
   uint8_t r, g, b;
   uint16_t rgb565() const { return (uint16_t)((r & 0xF8) << 8 | (g & 0xFC) << 3 | b >> 3); }
+  uint32_t rgb888() const { return (uint32_t)r << 16 | (uint32_t)g << 8 | b; }
 };
+#if SB_TOUCH
+using Pixel = uint32_t;  // 0x00RRGGBB
+inline Pixel to_pixel(Color c) { return c.rgb888(); }
+inline Color from_pixel(Pixel p) { return {(uint8_t)(p >> 16), (uint8_t)(p >> 8), (uint8_t)p}; }
+#else
+using Pixel = uint16_t;  // RGB565
+inline Pixel to_pixel(Color c) { return c.rgb565(); }
+inline Color from_pixel(Pixel p) { return {(uint8_t)(p >> 11 << 3), (uint8_t)((p >> 5 & 63) << 2), (uint8_t)((p & 31) << 3)}; }
+#endif
 namespace theme {
 constexpr Color bg{0, 0, 0}, panel{26, 27, 30}, line{48, 50, 55}, text{255, 255, 255}, dim{165, 170, 178}, faint{105, 110, 118},
     accent{255, 176, 32}, on_accent{20, 14, 0}, bad{255, 92, 80}, good{90, 210, 130};
@@ -16,17 +27,21 @@ struct Image {
   int w = 0, h = 0;
   std::vector<uint8_t> rgba;
   // Decodes PNG, JPEG, GIF or BMP and scales it to fit into size x size. Empty on failure.
-  static Image decode(const std::string& data, int size);
+  static Image decode(const std::string& data, int size) { return decode(data, size, size); }
+  static Image decode(const std::string& data, int max_w, int max_h);
+  // The same for pixels that are there already, 4 bytes each.
+  static Image scale(const uint8_t* rgba, int w, int h, int max_w, int max_h);
   explicit operator bool() const { return w > 0; }
 };
 
 enum class Icon { Radio, Music, Star, StarFull, Gear, LineIn, AirPlay, Speaker, Play, Pause, Search, Globe, Wifi, Battery, Bolt, Alarm, Moon, Back, Next, Prev,
-                  Check, Chevron, Mute, Headphone, Flame, Tag, Pin, Folder, Info, Lock, Plus, Delete, Bluos, Count };
+                  Check, Chevron, Mute, Headphone, Flame, Tag, Pin, Folder, Info, Lock, Plus, Delete, Bluos,
+                  Card, Usb, Picture, Shuffle, Repeat, Close, More, Power, Minus, Disc, Person, Queue, Eject, Keyboard, Shift, Count };
 enum class Align { Left, Center, Right };
 
 class Canvas {
  public:
-  static constexpr int W = 320, H = 240;
+  static constexpr int W = device::kWidth, H = device::kHeight;
   Canvas();
   ~Canvas();
   bool load_fonts(const std::string& dir);
@@ -45,7 +60,7 @@ class Canvas {
   void image(const Image& im, int x, int y, int radius = 0);
   void set_clip(int x, int y, int w, int h);
   void no_clip() { set_clip(0, 0, W, H); }
-  const uint16_t* pixels() const { return px_.data(); }
+  const Pixel* pixels() const { return px_.data(); }
   bool save_ppm(const std::string& path) const;
 
  private:
@@ -55,28 +70,30 @@ class Canvas {
   const Glyph& icon_glyph(Icon i, int size);
   void mask(const Glyph& g, int x, int y, Color c, int alpha);
   void blend(int x, int y, Color c, int a) {
-    uint16_t& p = px_[y * W + x];
-    if (a >= 255) { p = c.rgb565(); return; }
-    int r = p >> 11 << 3, g = (p >> 5 & 63) << 2, b = (p & 31) << 3;
+    Pixel& p = px_[y * W + x];
+    if (a >= 255) { p = to_pixel(c); return; }
+    Color o = from_pixel(p);
+    int r = o.r, g = o.g, b = o.b;
     r += (c.r - r) * a / 255; g += (c.g - g) * a / 255; b += (c.b - b) * a / 255;
-    p = Color{(uint8_t)r, (uint8_t)g, (uint8_t)b}.rgb565();
+    p = to_pixel({(uint8_t)r, (uint8_t)g, (uint8_t)b});
   }
-  std::vector<uint16_t> px_;
+  std::vector<Pixel> px_;
   int cx0_ = 0, cy0_ = 0, cx1_ = W, cy1_ = H;
   std::unique_ptr<Fonts> f_;
   std::map<uint64_t, Glyph> cache_;
   size_t cache_bytes_ = 0;
 };
 
-// The panel. The frame buffer is portrait, so the picture is turned while copying, and pages are flipped.
+// The panel. Pages are flipped. The Radio's is mounted sideways, so the picture is turned while copying.
 class Display {
  public:
   ~Display();
   bool open(const char* dev = "/dev/fb0");
-  void show(const uint16_t* px);
+  void show(const Pixel* px);
   static void rotate(const uint16_t* src, uint16_t* dst);  // 320x240 to 240x320
  private:
-  int fd_ = -1;
+  void copy(const Pixel* px, uint8_t* page);
+  int fd_ = -1, line_ = 0;
   uint8_t* mem_ = nullptr;
   size_t len_ = 0, second_ = 0;
   bool flip_ = false;

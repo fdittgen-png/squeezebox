@@ -29,15 +29,21 @@
 #include "stb_image.h"
 #pragma GCC diagnostic pop
 
-Image Image::decode(const std::string& d, int size) {
+Image Image::decode(const std::string& d, int max_w, int max_h) {
   Image out;
   int w, h, n;
   const uint8_t* p = (const uint8_t*)d.data();
-  // Decoding needs width * height * 4 bytes, and the Radio has 64 MB in total.
+  // Decoding needs width * height * 4 bytes, and there are 64 MB on the Radio, 128 MB on the Touch.
   if (!stbi_info_from_memory(p, (int)d.size(), &w, &h, &n) || w < 1 || h < 1 || (int64_t)w * h > 2300 * 2300) return out;
   uint8_t* px = stbi_load_from_memory(p, (int)d.size(), &w, &h, &n, 4);
   if (!px) return out;
-  double s = std::min((double)size / w, (double)size / h);
+  out = scale(px, w, h, max_w, max_h);
+  stbi_image_free(px);
+  return out;
+}
+Image Image::scale(const uint8_t* px, int w, int h, int max_w, int max_h) {
+  Image out;
+  double s = std::min((double)max_w / w, (double)max_h / h);
   out.w = std::max(1, (int)lround(w * s));
   out.h = std::max(1, (int)lround(h * s));
   out.rgba.resize((size_t)out.w * out.h * 4);
@@ -57,7 +63,6 @@ Image Image::decode(const std::string& d, int size) {
       for (int e = 0; e < 3; e++) o[e] = (uint8_t)(a ? std::min<uint32_t>(255, c[e] * 255 / k / a) : 0);
       o[3] = (uint8_t)a;
     }
-  stbi_image_free(px);
   return out;
 }
 
@@ -81,7 +86,7 @@ bool Canvas::load_fonts(const std::string& dir) {
 void Canvas::set_clip(int x, int y, int w, int h) {
   cx0_ = std::max(0, x); cy0_ = std::max(0, y); cx1_ = std::min(W, x + w); cy1_ = std::min(H, y + h);
 }
-void Canvas::clear(Color c) { std::fill(px_.begin(), px_.end(), c.rgb565()); }
+void Canvas::clear(Color c) { std::fill(px_.begin(), px_.end(), to_pixel(c)); }
 void Canvas::rect(int x, int y, int w, int h, Color c, int al) {
   for (int j = std::max(y, cy0_); j < std::min(y + h, cy1_); j++)
     for (int i = std::max(x, cx0_); i < std::min(x + w, cx1_); i++) blend(i, j, c, al);
@@ -236,6 +241,21 @@ static const char* icon_path(Icon i) {
     case Icon::Lock: return "M4.5 10.5 L19.5 10.5 L19.5 21.5 L4.5 21.5 Z M7 11 L7 7.2 C7 0.6 17 0.6 17 7.2 L17 11 L15 11 L15 7.4 C15 3.2 9 3.2 9 7.4 L9 11 Z";
     case Icon::Plus: return "M10.7 3.5 L13.3 3.5 L13.3 10.7 L20.5 10.7 L20.5 13.3 L13.3 13.3 L13.3 20.5 L10.7 20.5 L10.7 13.3 L3.5 13.3 L3.5 10.7 L10.7 10.7 Z";
     case Icon::Delete: return "M8 5 L22 5 L22 19 L8 19 L1.5 12 Z M12 8.2 L10.6 9.6 L13 12 L10.6 14.4 L12 15.8 L14.4 13.4 L16.8 15.8 L18.2 14.4 L15.8 12 L18.2 9.6 L16.8 8.2 L14.4 10.6 Z";
+    case Icon::Card: return "M6 2 L15 2 L20 7 L20 22 L4 22 L4 8 L6 6 Z M7.5 4.5 L7.5 9 L9 9 L9 4.5 Z M10.5 4.5 L10.5 9 L12 9 L12 4.5 Z M13.5 4.5 L13.5 9 L15 9 L15 4.5 Z";
+    case Icon::Usb: return "M12 1.5 L15 6 L13 6 L13 14.2 L16.6 12.2 L16.6 10.2 L15.4 10.2 L15.4 6.8 L18.8 6.8 L18.8 10.2 L18 10.2 L18 13.2 L13 16.1 L13 18 C15.6 18.6 15.6 22.6 12 22.6 C8.4 22.6 8.4 18.6 11 18 L11 17.6 L6 14.7 L6 11.6 C3.8 10.6 4.6 7.6 6.7 7.6 C8.8 7.6 9.6 10.6 7.4 11.6 L7.4 13.8 L11 15.8 L11 6 L9 6 Z";
+    case Icon::Picture: return "M2 4 L22 4 L22 20 L2 20 Z M4 6 L4 16.2 L9 10.5 L13 15 L15.5 12.5 L20 17 L20 6 Z O16.2 9 1.6";
+    case Icon::Shuffle: return "M2 6 L7 6 L10.2 10.2 L8.9 11.9 L5.9 8 L2 8 Z M2 16 L5.9 16 L14 5.9 L17 5.9 L17 3.2 L22 7 L17 10.8 L17 8 L15 8 L7 18 L2 18 Z M12.2 14.4 L13.5 12.7 L15.6 15.9 L17 15.9 L17 13.2 L22 17 L17 20.8 L17 18 L14.6 18 Z";
+    case Icon::Repeat: return "M6.5 5 L16.5 5 L16.5 2 L21.5 6 L16.5 10 L16.5 7 L6.5 7 L4.5 9 L4.5 12 L2.5 12 L2.5 8.2 L5.6 5 Z M17.5 19 L7.5 19 L7.5 22 L2.5 18 L7.5 14 L7.5 17 L17.5 17 L19.5 15 L19.5 12 L21.5 12 L21.5 15.8 L18.4 19 Z";
+    case Icon::Close: return "M5.2 3.6 L12 10.4 L18.8 3.6 L20.4 5.2 L13.6 12 L20.4 18.8 L18.8 20.4 L12 13.6 L5.2 20.4 L3.6 18.8 L10.4 12 L3.6 5.2 Z";
+    case Icon::More: return "O12 4.5 2.1 O12 12 2.1 O12 19.5 2.1";
+    case Icon::Power: return "M10.8 1.8 L13.2 1.8 L13.2 12 L10.8 12 Z M7.6 4.6 L8.9 6.7 C2.6 10.6 5.4 20 12 20 C18.6 20 21.4 10.6 15.1 6.7 L16.4 4.6 C25 9.8 21.2 22.4 12 22.4 C2.8 22.4 -1 9.8 7.6 4.6 Z";
+    case Icon::Minus: return "M3.5 10.7 L20.5 10.7 L20.5 13.3 L3.5 13.3 Z";
+    case Icon::Disc: return "O12 12 10 H12 12 8.2 O12 12 4.4 H12 12 1.7";
+    case Icon::Person: return "O12 7.4 4.8 M3 21.5 C3 11.6 21 11.6 21 21.5 Z";
+    case Icon::Queue: return "M2 4.5 L16 4.5 L16 6.8 L2 6.8 Z M2 9.8 L16 9.8 L16 12.1 L2 12.1 Z M2 15.1 L11 15.1 L11 17.4 L2 17.4 Z M14 13.6 L22 18 L14 22.4 Z";
+    case Icon::Eject: return "M12 3.5 L21 15 L3 15 Z M3 17.6 L21 17.6 L21 20.6 L3 20.6 Z";
+    case Icon::Keyboard: return "M1 5 L23 5 L23 19 L1 19 Z M3 7 L3 17 L21 17 L21 7 Z M5 9 L7 9 L7 11 L5 11 Z M9 9 L11 9 L11 11 L9 11 Z M13 9 L15 9 L15 11 L13 11 Z M17 9 L19 9 L19 11 L17 11 Z M7 13 L17 13 L17 15 L7 15 Z";
+    case Icon::Shift: return "M12 2.5 L21.5 12.5 L16.5 12.5 L16.5 20.5 L7.5 20.5 L7.5 12.5 L2.5 12.5 Z M12 5.6 L7 10.6 L9.4 10.6 L9.4 18.6 L14.6 18.6 L14.6 10.6 L17 10.6 Z";
     case Icon::Bluos: return "O12 12 10 H12 12 8 O12 12 4";
     default: return "";
   }
@@ -301,7 +321,7 @@ void Canvas::image(const Image& im, int x, int y, int r) {
 }
 bool Canvas::save_ppm(const std::string& path) const {
   std::string s = strf("P6\n%d %d\n255\n", W, H);
-  for (uint16_t p : px_) { s += (char)(p >> 11 << 3); s += (char)((p >> 5 & 63) << 2); s += (char)((p & 31) << 3); }
+  for (Pixel p : px_) { Color c = from_pixel(p); s += (char)c.r; s += (char)c.g; s += (char)c.b; }
   return write_file_atomic(path, s);
 }
 
@@ -319,11 +339,18 @@ bool Display::open(const char* dev) {
   fb_var_screeninfo v{};
   fb_fix_screeninfo f{};
   if (fd_ < 0 || ioctl(fd_, FBIOGET_VSCREENINFO, &v) || ioctl(fd_, FBIOGET_FSCREENINFO, &f)) { logf("display: cannot open %s", dev); return false; }
+#if SB_TOUCH
+  if (v.xres != (unsigned)Canvas::W || v.yres != (unsigned)Canvas::H || (v.bits_per_pixel != 32 && v.bits_per_pixel != 16)) { logf("display: unexpected %ux%u at %u bit", v.xres, v.yres, v.bits_per_pixel); return false; }
+  line_ = f.line_length ? f.line_length : v.xres * v.bits_per_pixel / 8;
+  second_ = (size_t)line_ * v.yres;
+  flip_ = v.yres_virtual >= 2 * v.yres && f.smem_len >= 2 * second_;
+#else
   if (v.xres != 240 || v.yres != 320 || v.bits_per_pixel != 16) { logf("display: unexpected %ux%u at %u bit", v.xres, v.yres, v.bits_per_pixel); return false; }
   // The second page follows the first, except with the driver for command mode panels, which keeps it 256 KB in.
   constexpr size_t kPage = 240 * 320 * 2;
   second_ = f.smem_len == 256 * 1024 + kPage ? 256 * 1024 : kPage;
   flip_ = v.yres_virtual >= 640 && f.smem_len >= second_ + kPage;
+#endif
   len_ = f.smem_len;
   mem_ = (uint8_t*)mmap(nullptr, len_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
   if (mem_ == MAP_FAILED) { mem_ = nullptr; return false; }
@@ -338,16 +365,29 @@ void Display::rotate(const uint16_t* s, uint16_t* d) {
       for (int k = 0; k < 8; k++, p += 320) *o++ = *p;
     }
 }
-void Display::show(const uint16_t* px) {
+#if SB_TOUCH
+constexpr int kRows = Canvas::H;
+void Display::copy(const Pixel* px, uint8_t* page) {
+  bool wide = line_ >= Canvas::W * 4;
+  for (int y = 0; y < Canvas::H; y++, px += Canvas::W, page += line_) {
+    if (wide) memcpy(page, px, Canvas::W * 4);
+    else for (int x = 0; x < Canvas::W; x++) ((uint16_t*)page)[x] = from_pixel(px[x]).rgb565();
+  }
+}
+#else
+constexpr int kRows = 320;
+void Display::copy(const Pixel* px, uint8_t* page) { rotate(px, (uint16_t*)page); }
+#endif
+void Display::show(const Pixel* px) {
   if (!mem_) return;
   int next = flip_ ? !page_ : 0;
-  rotate(px, (uint16_t*)(mem_ + (next ? second_ : 0)));
+  copy(px, mem_ + (next ? second_ : 0));
   if (!flip_) return;
   fb_var_screeninfo v{};
   if (ioctl(fd_, FBIOGET_VSCREENINFO, &v) == 0) {
-    v.yoffset = next ? 320 : 0;
+    v.yoffset = next ? kRows : 0;
     if (ioctl(fd_, FBIOPAN_DISPLAY, &v) == 0) { page_ = next; return; }
   }
   flip_ = false;
-  if (next) rotate(px, (uint16_t*)mem_);
+  if (next) copy(px, mem_);
 }
