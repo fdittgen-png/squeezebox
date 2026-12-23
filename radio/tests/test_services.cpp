@@ -133,6 +133,13 @@ static void stations() {
   s.name = "a|b\nc";
   CHECK_EQ(Station::load(s.dump()).name, s.name);
   CHECK(Station::load("x|y").url.empty());
+  auto sp = [](const char* t) { std::string r; for (auto& x : Directory::spellings(t)) r += x + ";"; return r; };
+  CHECK_EQ(sp("radio grand sud"), std::string("radio grand sud;grand sud;"));
+  CHECK_EQ(sp(" RTL2 "), std::string("RTL2;RTL 2;"));
+  CHECK_EQ(sp("rtl 2 fm"), std::string("rtl 2 fm;rtl 2;rtl2;"));
+  CHECK_EQ(sp("radio"), std::string("radio;"));
+  CHECK_EQ(sp("SWR3"), std::string("SWR3;SWR 3;"));
+  CHECK_EQ(sp(""), std::string(""));
 }
 static void server() {
   SlimPage p = Lms::parse(Json::parse("{\"count\":2,\"offset\":0,\"base\":{\"actions\":{\"go\":{\"cmd\":[\"artists\"],\"params\":{\"menu\":\"album\"},\"itemsParams\":\"params\"},\"play\":{\"cmd\":[\"playlistcontrol\"],\"params\":{\"cmd\":\"load\"},\"itemsParams\":\"params\"}}},"

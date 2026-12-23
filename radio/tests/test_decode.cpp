@@ -52,7 +52,8 @@ void test_decode() {
       {"tone.m4a", "audio/mp4", "AAC", 44100, -43},    {"tone-frag.mp4", "mp4", "AAC", 44100, -43},
       {"tone.ogg", "application/ogg", "Vorbis", 44100, -46}, {"tone.opus", "audio/ogg", "Opus", 48000, -50},
       {"tone.flac", "", "FLAC", 44100, -88},           {"tone.oga", "application/ogg", "FLAC", 44100, -88},
-      {"tone.wav", "", "WAV", 48000, -88}};
+      {"tone.wav", "", "WAV", 48000, -88},
+      {"tone-he.aac", "audio/aacp", "HE-AAC", 44100, -65}, {"tone-he2.loas", "latm", "HE-AAC", 48000, -65}};
   for (auto& x : t) {
     std::string d = read_file(std::string(TEST_DATA "/") + x.f, 1 << 22);
     Got g = play(d, x.hint);
@@ -65,6 +66,7 @@ void test_decode() {
     // A wrong label must not matter, joining in the middle must work, and damage must not crash.
     if (std::string(x.hint) != "") CHECK_EQ(play(d, "audio/flac").codec, std::string(x.codec));
     if (x.f == std::string("tone.mp3") || x.f == std::string("tone.aac")) CHECK(play(d.substr(5001), x.hint).frames > 50000);
+    if (x.f == std::string("tone-he.aac") || x.f == std::string("tone-he2.loas")) CHECK(play(d.substr(3001), x.hint).frames > 40000);
     std::string bad = d;
     unsigned seed = 7;
     for (int i = 0; i < 60; i++) bad[rand_r(&seed) % bad.size()] = (char)rand_r(&seed);

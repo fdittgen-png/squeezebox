@@ -44,14 +44,20 @@ set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
 add_subdirectory(${TP}/freetype EXCLUDE_FROM_ALL)
 
-file(GLOB FDK_SRC ${TP}/fdk-aac/libAACdec/src/*.cpp ${TP}/fdk-aac/libFDK/src/*.cpp ${TP}/fdk-aac/libSYS/src/*.cpp
-  ${TP}/fdk-aac/libMpegTPDec/src/*.cpp ${TP}/fdk-aac/libSBRdec/src/*.cpp ${TP}/fdk-aac/libPCMutils/src/*.cpp
-  ${TP}/fdk-aac/libArithCoding/src/*.cpp ${TP}/fdk-aac/libDRCdec/src/*.cpp ${TP}/fdk-aac/libSACdec/src/*.cpp)
-add_library(fdkaac STATIC ${FDK_SRC})
-target_include_directories(fdkaac PUBLIC ${TP}/fdk-aac/libAACdec/include ${TP}/fdk-aac/libSYS/include
-  PRIVATE ${TP}/fdk-aac/libFDK/include ${TP}/fdk-aac/libMpegTPDec/include ${TP}/fdk-aac/libSBRdec/include
-  ${TP}/fdk-aac/libPCMutils/include ${TP}/fdk-aac/libArithCoding/include ${TP}/fdk-aac/libDRCdec/include
-  ${TP}/fdk-aac/libSACdec/include)
+# Only integer arithmetic: aac_fixed also covers HE-AAC v1 and v2
+set(SBRADIO_FFMPEG_DECODERS aac_fixed CACHE STRING "Decoders to take from FFmpeg")
+set(FF ${CMAKE_BINARY_DIR}/ffmpeg)
+if(SBRADIO_DEVICE)
+  string(REGEX REPLACE "gcc$" "" FF_PREFIX ${CMAKE_C_COMPILER})
+  set(FF_FLAGS "-marm -ffunction-sections -fdata-sections")
+endif()
+execute_process(COMMAND ${CMAKE_SOURCE_DIR}/ffmpeg-build.sh "${FF_PREFIX}" ${FF} "${FF_FLAGS}" ${SBRADIO_FFMPEG_DECODERS} RESULT_VARIABLE FF_RESULT)
+if(FF_RESULT)
+  message(FATAL_ERROR "FFmpeg was not built")
+endif()
+add_library(avcodec INTERFACE)
+target_include_directories(avcodec SYSTEM INTERFACE ${FF}/include)
+target_link_libraries(avcodec INTERFACE ${FF}/lib/libavcodec.a ${FF}/lib/libavutil.a m)
 
 file(WRITE ${CMAKE_BINARY_DIR}/gen/ogg/config_types.h
 "#include <stdint.h>\ntypedef int16_t ogg_int16_t;\ntypedef uint16_t ogg_uint16_t;\ntypedef int32_t ogg_int32_t;\ntypedef uint32_t ogg_uint32_t;\ntypedef int64_t ogg_int64_t;\ntypedef uint64_t ogg_uint64_t;\n")
@@ -80,7 +86,7 @@ file(COPY ${TP}/libmad/mad.h DESTINATION ${CMAKE_BINARY_DIR}/gen-mad)
 target_include_directories(mad PUBLIC ${CMAKE_BINARY_DIR}/gen-mad)
 target_compile_definitions(mad PUBLIC ${MAD_FPM} PRIVATE OPT_ACCURACY SIZEOF_INT=4 SIZEOF_LONG_LONG=8)
 target_compile_options(mad PRIVATE -w)
-foreach(t fdkaac tremor mad)
+foreach(t tremor mad)
   target_compile_options(${t} PRIVATE -O2 -w)
 endforeach()
 
@@ -93,7 +99,7 @@ if(SBRADIO_SANITIZE)
   target_compile_options(core PRIVATE -fsanitize=undefined -fno-sanitize-recover=undefined)
 endif()
 target_include_directories(core SYSTEM PUBLIC ${TP}/dr_libs ${TP}/stb)
-target_link_libraries(core PUBLIC mbedtls mbedx509 mbedcrypto opus freetype fdkaac tremor mad pthread)
+target_link_libraries(core PUBLIC mbedtls mbedx509 mbedcrypto opus freetype avcodec tremor mad pthread)
 if(SBRADIO_DEVICE)
   target_link_libraries(core PUBLIC atomic)
 endif()

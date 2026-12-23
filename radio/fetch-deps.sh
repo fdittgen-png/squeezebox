@@ -15,7 +15,7 @@ get() { # directory, repository, commit
   echo "fetched $1"
 }
 get mbedtls  Mbed-TLS/mbedtls  107ea89daaefb9867ea9121002fbbdf926780e98  # 3.6.2
-get fdk-aac  mstorsjo/fdk-aac  716f4394641d53f0d79c9ddac3fa93b03a49f278  # 2.0.3
+get ffmpeg   FFmpeg/FFmpeg     b591b1fc0f69af869a2462963b96ef8aeeb456b6  # 8.1.4
 get dr_libs  mackron/dr_libs   dfbebc36e7a17a0f9511798c1bd77d96f0e74413
 get stb      nothings/stb      21866938dc8288aec83f31bb02e655a0d3847cd7
 get freetype freetype/freetype 42608f77f20749dd6ddc9e0536788eaad70ea4b5  # 2.13.3
