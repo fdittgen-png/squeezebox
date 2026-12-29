@@ -307,7 +307,7 @@ func (a *App) look() {
 		}
 		a.mu.Lock()
 		a.found, a.scans = f, a.scans+1
-		auto := len(f) == 1 && f[0].Open && !a.noAuto[f[0].Addr] && a.radio == nil && !a.ask && !a.job.Running
+		auto := len(f) == 1 && f[0].Open && !f[0].Unsure && !a.noAuto[f[0].Addr] && a.radio == nil && !a.ask && !a.job.Running
 		a.mu.Unlock()
 		if auto {
 			a.set(func() { a.noAuto[f[0].Addr] = true })

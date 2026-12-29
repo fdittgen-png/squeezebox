@@ -41,6 +41,8 @@ let state = null, shown = '', page = '', note = '', lost = 0, busy = '';
 
 // French for browsers that are set to it. A text that is missing here stays English.
 const fr = {
+  "Is this your Squeezebox?": "Est-ce votre Squeezebox ?",
+  "This computer does not tell the app what kind of device this is. The Squeezebox shows its address under Settings, Advanced, Remote Login. Choose only a device that has the same address.": "Cet ordinateur n'indique pas à l'application de quel appareil il s'agit. La Squeezebox affiche son adresse sous Paramètres, Avancé, Connexion à distance. Choisissez seulement l'appareil qui a la même adresse.",
   "It is not found": "Elle n'est pas trouvée",
   "With Enable SSH ticked, the Squeezebox shows its IP address on the same screen, four numbers with dots. Enter it here.": "Une fois Activer SSH coché, la Squeezebox affiche son adresse IP sur le même écran : quatre nombres séparés par des points. Saisissez-la ici.",
   "Which one?": "Laquelle ?",
@@ -198,14 +200,17 @@ function byHand() {
 }
 
 function search() {
-  const f = state.found || [], open = f.filter(x => x.open);
+  const f = state.found || [], sure = f.filter(x => x.open && !x.unsure);
+  const open = sure.length ? sure : f.filter(x => x.open), guess = open.length > 0 && !sure.length;
   const closed = f.filter(x => !x.open);
   return [
-    el('h1', {}, open.length ? 'Which one?' : closed.length ? 'Found it, but it does not let this app in yet' : 'Looking for your Squeezebox'),
-    open.length ? p('More than one Squeezebox can be reached. Choose the one to work on.', 'soft')
+    el('h1', {}, guess ? 'Is this your Squeezebox?' : open.length ? 'Which one?' : closed.length ? 'Found it, but it does not let this app in yet' : 'Looking for your Squeezebox'),
+    guess ? p('This computer does not tell the app what kind of device this is. The Squeezebox shows its address under Settings, Advanced, Remote Login. Choose only a device that has the same address.', 'soft')
+      : open.length ? p('More than one Squeezebox can be reached. Choose the one to work on.', 'soft')
       : p(closed.length ? tr('A Squeezebox answers at') + ' ' + closed.map(x => x.addr).join(', ') + '.' : 'This looks through your home network and repeats until something is found.', 'soft'),
     !open.length && el('div', {class: 'bar wait'}, el('i')),
-    open.length ? el('div', {class: 'row'}, open.map(x => button(x.addr, () => call('connect', {addr: x.addr}), 'main'))) : steps(),
+    open.length ? el('div', {class: 'row'}, open.map(x => button(x.addr + (x.name ? ' (' + x.name + ')' : ''), () => call('connect', {addr: x.addr}), 'main'))) : steps(),
+    guess && steps(),
     byHand(), about()];
 }
 

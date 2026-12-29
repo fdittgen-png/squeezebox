@@ -243,3 +243,15 @@ func TestPlace(t *testing.T) {
 		t.Error("an unknown system was changed")
 	}
 }
+
+func TestSift(t *testing.T) {
+	const db = "SSH-2.0-dropbear_2025.88\r\n"
+	got := map[string]Found{}
+	for _, f := range sift(map[string]string{"10.0.0.1": "aabbccddeeff", "10.0.0.2": "000420010203", "10.0.0.3": "000420010204"},
+		map[string]string{"10.0.0.1": db, "10.0.0.2": db, "10.0.0.4": db, "10.0.0.5": "SSH-2.0-OpenSSH_10.0\r\n"}) {
+		got[f.Addr] = f
+	}
+	if len(got) != 3 || !got["10.0.0.2"].Open || got["10.0.0.2"].Unsure || got["10.0.0.3"].Open || !got["10.0.0.4"].Unsure {
+		t.Error(got)
+	}
+}
