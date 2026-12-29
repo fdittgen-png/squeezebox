@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -82,7 +83,12 @@ void AirPlay::sound() {
       finish();
       if (mono_ms() < retry) { sleep_ms(200); continue; }
       retry = mono_ms() + 5000;
-      if (!child_.start({prog_, "-c", conf})) { logf("airplay: cannot start"); continue; }
+      // It loses packets when drawing or pictures hold it up. It inherits this thread's priority, all its threads do.
+      int nice = getpriority(PRIO_PROCESS, 0);
+      setpriority(PRIO_PROCESS, 0, -10);
+      bool ok = child_.start({prog_, "-c", conf});
+      setpriority(PRIO_PROCESS, 0, nice);
+      if (!ok) { logf("airplay: cannot start"); continue; }
     }
     pollfd p{child_.fd(), POLLIN, 0};
     int r = poll(&p, 1, 200);
