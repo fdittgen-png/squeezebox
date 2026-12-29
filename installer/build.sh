@@ -20,7 +20,8 @@ payload() { # ID PROGRAM DIRECTORY
   echo "$2 $v $(sha256sum $3/$2 | cut -c1-12)" > payload/$1/version
 }
 payload baby sbradio $R/out
-payload fab4 sbtouch $R/out/touch
+# The app refuses a Touch for now, so it can be built without its program; the tests need it.
+[ ! -f $R/out/touch/sbtouch ] || payload fab4 sbtouch $R/out/touch
 export CGO_ENABLED=0
 if [ "${1:-windows}" = windows ]; then
   # Icon, and the description that Windows shows for the program
