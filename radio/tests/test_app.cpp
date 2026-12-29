@@ -1,5 +1,6 @@
 // The program as a whole, without a display and buttons: what a person does and what comes of it.
 #include <cstdlib>
+#include <sys/resource.h>
 
 #include "../src/app.h"
 #include "server.h"
@@ -194,8 +195,21 @@ void server_gone() {
   a.take(Mode::None);
   CHECK_EQ((int)a.mode(), (int)Mode::None);
 }
+void pictures_give_way() {
+  int low = 0, normal = 0, before = getpriority(PRIO_PROCESS, 0);
+  {
+    Pool a(1, 15), b(1);
+    std::atomic<int> done{0};
+    a.add([&] { low = getpriority(PRIO_PROCESS, 0); done++; });
+    b.add([&] { normal = getpriority(PRIO_PROCESS, 0); done++; });
+    for (int i = 0; i < 200 && done < 2; i++) sleep_ms(10);
+  }
+  CHECK_EQ(low, 15);
+  CHECK_EQ(normal, before);
+}
 }  // namespace
 void test_app() {
+  pictures_give_way();
   presets();
   server_gone();
   on_and_off();
