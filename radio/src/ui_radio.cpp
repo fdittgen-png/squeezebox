@@ -103,7 +103,7 @@ TextScreen::TextScreen(std::string t, bool full, std::string start, std::functio
   auto run = [&](const std::string& s) { jump_.push_back((int)keys_.size()); for (char c : s) keys_.push_back(std::string(1, c)); };
   keys_ = {kDone, kDel};
   if (full) { run("abcdefghijklmnopqrstuvwxyz"); run("ABCDEFGHIJKLMNOPQRSTUVWXYZ"); run("0123456789"); run(" .,-_!?@#$%&*+=/\\:;'\"()[]{}<>^~`|"); }
-  else { run("abcdefghijklmnopqrstuvwxyz"); run("0123456789"); jump_.push_back((int)keys_.size()); for (const char* s : {" ", ".", "-", "&", "ä", "ö", "ü", "é"}) keys_.push_back(s); }
+  else { run("abcdefghijklmnopqrstuvwxyz"); run("0123456789"); jump_.push_back((int)keys_.size()); for (const char* s : {" ", ".", "-", "&", "ä", "ö", "ü", "é", "è", "à", "ç"}) keys_.push_back(s); }
 }
 void TextScreen::draw(Canvas& c, App& a) {
   a.draw_bar(c, title_);
