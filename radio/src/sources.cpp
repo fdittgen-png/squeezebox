@@ -96,7 +96,7 @@ void ServerSource::start() {
     a_.post([this] { a_.take(mode); });
     return true;
   };
-  h.volume_db = [this](double db) { int v = volume_from_db(db); a_.post([this, v] { if (a_.mode() == mode) a_.follow_volume(v); }); };
+  h.volume_db = [this](double db) { int v = volume_from_db(db); a_.post([this, v] { if (a_.mode() == mode) a_.fade_volume(v); }); };
   h.changed = [this] { a_.post([this] { at_ = 0; a_.redraw(); }); };
   h.signal = [this] { return a_.signal() < 0 ? 0xFFFF : a_.signal(); };
   std::string m = a_.mac(), id;
@@ -206,7 +206,11 @@ void ServerSource::poll() {
       url = t["url"].s();
       if (n.title != state_.title || n.playing != state_.playing || n.secs != state_.secs || n.image != state_.image) a_.redraw();
       state_ = n;
-      if (a_.mode() == mode) a_.publish();
+      if (a_.mode() == mode) {
+        // What is set there. The gain it sends also moves when it fades around a pause.
+        if (const Json& v = j["mixer volume"]) a_.follow_volume(std::max(0, (int)v.i()));
+        a_.publish();
+      }
     };
   });
 }

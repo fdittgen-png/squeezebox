@@ -195,6 +195,23 @@ void server_gone() {
   a.take(Mode::None);
   CHECK_EQ((int)a.mode(), (int)Mode::None);
 }
+void server_fades() {  // around a pause: heard, but the volume set stays what it is
+  Bench b(Bench::Set{{"vol", "40"}});
+  App& a = *b.a;
+  a.take(Mode::Server);
+  a.fade_volume(0);
+  CHECK_EQ(b.heard(), 0);
+  CHECK_EQ(a.level().volume, 40);
+  CHECK_EQ(a.store().geti("vol", 0), 40);
+  a.fade_volume(41);  // rounding on the way there
+  CHECK_EQ(b.heard(), 40);
+  a.fade_volume(0);
+  a.take(Mode::Radio);  // paused there, on with something else
+  CHECK_EQ(b.heard(), 40);
+  a.follow_volume(25);  // really set at the server
+  CHECK_EQ(a.level().volume, 25);
+  CHECK_EQ(b.heard(), 25);
+}
 void pictures_give_way() {
   int low = 0, normal = 0, before = getpriority(PRIO_PROCESS, 0);
   {
@@ -212,6 +229,7 @@ void test_app() {
   pictures_give_way();
   presets();
   server_gone();
+  server_fades();
   on_and_off();
   alarm();
   no_network();

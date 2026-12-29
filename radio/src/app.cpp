@@ -531,6 +531,9 @@ void App::set_volume(int v, bool show, bool tell) {
 void App::follow_volume(int v) {
   if (!clock_.ringing() && mono_ms() - vol_input_ > 2000 && std::abs(v - vol_) > 1) set_volume(v, true, false);
 }
+void App::fade_volume(int v) {
+  if (!clock_.ringing() && !sleep_.on() && mono_ms() - vol_input_ > 2000) audio_.set_volume(std::abs(v - vol_) > 1 ? v : vol_);
+}
 void App::set_mute(bool m) {
   if (!source() || !source()->remote()) { mute_ = m; apply_volume(); }
   if (source()) source()->set_mute(m);
@@ -574,6 +577,7 @@ void App::take(Mode m) {
   mode_ = m;
   if (old) old->leave();
   if (tone_) { trash(tone_); tone_.reset(); }
+  apply_volume();  // the server may have faded to nothing
   if (m != Mode::Server && m != Mode::Blu) { audio_.set_track_gain_db(0); audio_.pause(false); }
   if (m != Mode::None) {
     if (!power_) wake();

@@ -111,6 +111,7 @@ class App {
   void turn(int d);
   void set_volume(int v, bool show = true, bool tell = true);  // our own
   void follow_volume(int v);                          // the music server wants it, unless the knob is being turned
+  void fade_volume(int v);                            // the music server fades around a pause: heard, neither shown nor kept
   void set_mute(bool m);
   void set_power(bool on);
   bool power() const { return power_; }

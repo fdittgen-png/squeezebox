@@ -23,7 +23,7 @@ want "tells the directory"                'radio /json/url/u2'
 want "signs in at the music server"       'slim HELO device 12'
 want "searches there with typed text"     'lms search items 0 100 menu:search search:ch'
 want "plays from there"                   'slim STAT STMs'
-want "sends the volume"                   'lms mixer volume (40|55)'
+want "sends the volume"                   'lms mixer volume 46'  # 40 at the server, then 6 clicks
 want "skips"                              'lms button jump_fwd'
 want "pauses"                             'slim STAT STMp'
 want "resumes"                            'slim STAT STMr'
