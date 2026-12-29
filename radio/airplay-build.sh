@@ -28,6 +28,10 @@ LIBS="-lmbedtls -lmbedx509 -lmbedcrypto -leverest -lp256m -lm -lpthread" \
 CC=$CC CXX=${P}g++ CFLAGS="$CF -I$B/inc -I$top/third_party/mbedtls/include" CXXFLAGS="$CF" LDFLAGS="-static -Wl,--gc-sections -L$B/lib" \
   ./configure ${P:+--host=arm-linux} --with-os=linux --without-pkg-config --with-stdout --with-metadata --with-tinysvcmdns --with-ssl=mbedtls \
   --without-configfiles --without-create-user-group --sysconfdir=/etc > "$B/log" 2>&1 || { tail -30 "$B/log"; exit 1; }
+# At every new song a Mac sends the 2 s that AirPlay buffers at once: 88200 / 352 = 251 packets. Each takes 1984 bytes
+# of the Radio's queue, which holds 53 by default. (251 + 1) * 1984 = 499968; the kernel doubles the number it is given.
+grep -A1 'local_audio_port = bind_UDP_port(' rtp.c | grep -q '&conn->audio_socket);$'
+sed -i '/local_audio_port = bind_UDP_port(/{n;s/$/\n    int queue = 499968 \/ 2;\n    if (setsockopt(conn->audio_socket, SOL_SOCKET, SO_RCVBUFFORCE, \&queue, sizeof(queue)))\n      warn("The queue for sound stays small: error %d.", errno);/}' rtp.c
 make -j"$(nproc)" >> "$B/log" 2>&1 || { grep -E "error|undefined" "$B/log" | head -20; tail -5 "$B/log"; exit 1; }
 mkdir -p "$(dirname "$OUT")"
 ${P}strip -o "$OUT" shairport-sync
