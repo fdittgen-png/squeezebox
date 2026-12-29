@@ -20,6 +20,10 @@ cd "$B/src"
 grep -q '^#ifdef CLOCK_MONOTONIC_RAW$' common.c
 sed -i 's/^#ifdef CLOCK_MONOTONIC_RAW$/#if 0/' common.c
 autoreconf -fi >/dev/null 2>&1
+# With mbedTLS 3 the answer to Apple-Challenge is encrypted with the public key instead of signed: iPhones hang up.
+e='mbedtls_rsa_pkcs1_encrypt(trsa, mbedtls_ctr_drbg_random, &ctr_drbg,'
+[ "$(grep -c "$e\$" common.c)" = 1 ]
+sed -i 's/mbedtls_rsa_pkcs1_encrypt(trsa, mbedtls_ctr_drbg_random, &ctr_drbg,$/mbedtls_rsa_pkcs1_sign(trsa, mbedtls_ctr_drbg_random, \&ctr_drbg, MBEDTLS_MD_NONE,/' common.c
 LIBS="-lmbedtls -lmbedx509 -lmbedcrypto -leverest -lp256m -lm -lpthread" \
 CC=$CC CXX=${P}g++ CFLAGS="$CF -I$B/inc -I$top/third_party/mbedtls/include" CXXFLAGS="$CF" LDFLAGS="-static -Wl,--gc-sections -L$B/lib" \
   ./configure ${P:+--host=arm-linux} --with-os=linux --without-pkg-config --with-stdout --with-metadata --with-tinysvcmdns --with-ssl=mbedtls \
