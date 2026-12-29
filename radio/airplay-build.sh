@@ -16,6 +16,9 @@ cp "$top/third_party/popt/src/popt.h" "$top/third_party/libconfig/lib/libconfig.
 cp "$MB"/library/libmbed*.a "$MB"/3rdparty/everest/libeverest.a "$MB"/3rdparty/p256-m/libp256m.a "$B/lib/"
 cp -r "$top/third_party/shairport-sync" "$B/src"
 cd "$B/src"
+# The Radio's kernel (2.6.26) has no CLOCK_MONOTONIC_RAW (2.6.28): the call fails and the time is garbage.
+grep -q '^#ifdef CLOCK_MONOTONIC_RAW$' common.c
+sed -i 's/^#ifdef CLOCK_MONOTONIC_RAW$/#if 0/' common.c
 autoreconf -fi >/dev/null 2>&1
 LIBS="-lmbedtls -lmbedx509 -lmbedcrypto -leverest -lp256m -lm -lpthread" \
 CC=$CC CXX=${P}g++ CFLAGS="$CF -I$B/inc -I$top/third_party/mbedtls/include" CXXFLAGS="$CF" LDFLAGS="-static -Wl,--gc-sections -L$B/lib" \
