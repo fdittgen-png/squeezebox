@@ -17,18 +17,17 @@ from __future__ import annotations
 
 import hashlib
 import shlex
-import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from tools.deploy.alsa_config import DEFAULT_DEVICES, generate_asoundrc
 from tools.deploy.deployer import (
     DeployTarget,
     deploy_config,
     run_ssh_command,
 )
-from tools.deploy.alsa_config import DEFAULT_DEVICES, generate_asoundrc
 from tools.device.connector import DeviceConfig, DeviceConnection, wait_for_device
 from tools.storage.flash_manager import generate_logrotate_config, generate_tmpfs_fstab
 
@@ -586,7 +585,7 @@ class DeployPipeline:
         stdout, stderr, rc = _ssh_cmd(self.config, "cat /proc/asound/cards")
         if rc == 0 and stdout.strip():
             card_count = len(
-                [l for l in stdout.strip().splitlines() if l.strip().startswith("[")]
+                [ln for ln in stdout.strip().splitlines() if ln.strip().startswith("[")]
             )
             substeps.append(f"Audio: {card_count} sound card(s) detected")
         else:

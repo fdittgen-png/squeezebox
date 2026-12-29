@@ -399,7 +399,7 @@ def _cmd_hardware_info(args: argparse.Namespace) -> int:
 
 def _cmd_deploy_provision(args: argparse.Namespace) -> int:
     """Run device provisioning via SSH."""
-    from tools.deploy.deployer import deploy_all, format_deploy_report, SSHConfig, DEPLOY_TARGETS
+    from tools.deploy.deployer import DEPLOY_TARGETS, SSHConfig, deploy_all, format_deploy_report
 
     try:
         config = SSHConfig(
@@ -475,7 +475,7 @@ def _cmd_deploy_services(args: argparse.Namespace) -> int:
 
 def _cmd_deploy_full(args: argparse.Namespace) -> int:
     """Run full deployment pipeline."""
-    from tools.deploy.deployer import deploy_all, format_deploy_report, SSHConfig, DEPLOY_TARGETS
+    from tools.deploy.deployer import DEPLOY_TARGETS, SSHConfig, deploy_all
 
     try:
         config = SSHConfig(
@@ -847,7 +847,8 @@ def build_parser() -> argparse.ArgumentParser:
                                        help="Install streaming services")
     _add_ssh_args(p_dep_svc)
     p_dep_svc.add_argument("--services", required=True,
-                           help="Comma-separated services: shairport-sync,snapclient,gmrender,bluos")
+                           help="Comma-separated services: "
+                                "shairport-sync,snapclient,gmrender,bluos")
     p_dep_svc.add_argument("--dry-run", action="store_true",
                            help="Preview changes without applying")
     p_dep_svc.add_argument("--remove", action="store_true",
