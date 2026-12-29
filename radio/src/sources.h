@@ -7,6 +7,7 @@
 #include "airplay.h"
 #include "bluos.h"
 #include "directory.h"
+#include "lang.h"
 #include "slim.h"
 #include "stream.h"
 #include "track.h"
@@ -110,7 +111,7 @@ class ServerSource : public Source {
   void favourite();                               // keeps what is playing
   void take();                                    // the user chose something there
   bool known() const { return !ip.empty(); }
-  std::string label() const { return name.empty() ? "Music server" : name; }
+  std::string label() const { return name.empty() ? tr("Music server") : name; }
   std::string ip, name, url;                      // url: of what is playing
   int port = 9000;
  private:

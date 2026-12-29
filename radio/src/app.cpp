@@ -50,6 +50,7 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
   g_ca_file = cfg_.share + "/ca-bundle.crt";
   setenv("TZ", st_.get("tz", "UTC0").c_str(), 1);
   tzset();
+  set_language(st_.get("lang", "en"));
   if (!cv_.load_fonts(cfg_.share + "/fonts")) logf("ui: fonts missing in %s", cfg_.share.c_str());
   last_input_ = mono_ms();
   clock_.load(st_.get("alarms"));
@@ -60,7 +61,7 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
   audio_.on_jack = [this] {
     post([this] {
       std::string u = usb_output(audio_.sink());
-      toast(u.empty() ? "Sound goes to the built-in outputs" : "Sound goes to " + u, u.empty() ? Icon::Speaker : Icon::Usb);
+      toast(u.empty() ? tr("Sound goes to the built-in outputs") : tr("Sound goes to ") + u, u.empty() ? Icon::Speaker : Icon::Usb);
     });
   };
 #else
@@ -73,8 +74,8 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
         hp_ = h;
         vol_ = st_.geti(h ? "vol_hp" : "vol", h ? 20 : 30);
         apply_volume();
-        toast(h ? "Headphones" : "Loudspeaker", h ? Icon::Headphone : Icon::Speaker);
-      } else if (audio_.line_in()) toast("Line in connected: choose it on the home screen", Icon::LineIn);
+        toast(h ? tr("Headphones") : tr("Loudspeaker"), h ? Icon::Headphone : Icon::Speaker);
+      } else if (audio_.line_in()) toast(tr("Line in connected: choose it on the home screen"), Icon::LineIn);
       else if (mode_ == Mode::LineIn) stop();
       publish();
       dirty_ = true;
@@ -248,7 +249,7 @@ void App::slow_tick() {
         if (s / 25 != wifi_signal_ / 25 || b.percent / 25 != bat_.percent / 25 || b.charging != bat_.charging || b.on_battery != bat_.on_battery) dirty_ = true;
         wifi_signal_ = s;
         bat_ = b;
-        if (b.low && !bat_warned_) toast("Battery low: please connect the power supply", Icon::Battery);
+        if (b.low && !bat_warned_) toast(tr("Battery low: please connect the power supply"), Icon::Battery);
         bat_warned_ = b.low;
       };
     });
@@ -424,7 +425,7 @@ void App::input(const Event& e0) {
   // Held long enough: really off, also without battery. Power switches on again. The Touch has no button that
   // could do that.
   if (!device::kTouch && e.type == Event::Hold && e.key == Key::Power && cfg_.hardware) {
-    push(std::make_shared<NoteScreen>("Switching off", "The Radio shuts down. Press the power button to start it again.", Icon::Bolt));
+    push(std::make_shared<NoteScreen>(tr("Switching off"), tr("The Radio shuts down. Press the power button to start it again."), Icon::Bolt));
     render();
     st_.flush();
     ordered([] { run_program({"/sbin/poweroff"}, 10000); });
@@ -476,14 +477,14 @@ bool App::transport(const Event& e) {
     case Key::Alarm: open_alarms(); return true;
     case Key::Sleep: open_sleep(); return true;
     case Key::Search: open_search(); return true;
-    case Key::Favorites: open_local("Favourites", "favs"); return true;
+    case Key::Favorites: open_local(tr("Favourites"), "favs"); return true;
     case Key::Brightness: open_brightness(); return true;
     case Key::Play: if (!now().playing) toggle(); show_now(); return true;
     case Key::Pause: toggle(); return true;
     case Key::Add:
       if (mode_ == Mode::Radio) add_favorite(radio_.station);
       else if (mode_ == Mode::Server) server_.favourite();
-      else toast("Play a station first, then + keeps it");
+      else toast(tr("Play a station first, then + keeps it"));
       return true;
     case Key::Next: case Key::Prev:
       (source() ? source() : &radio_)->skip(e.key == Key::Next);
@@ -521,7 +522,7 @@ void App::turn(int d) {
   if (clock_.ringing()) { clock_.turn(d, mono_ms()); apply_volume(); return; }
   if (source() && source()->remote()) {
     int v = source()->level().volume;
-    if (v < 0) { vol_until_ = 0; toast("This player has a fixed volume"); return; }
+    if (v < 0) { vol_until_ = 0; toast(tr("This player has a fixed volume")); return; }
     source()->set_volume(v + d);
     return;
   }
@@ -530,7 +531,7 @@ void App::turn(int d) {
 }
 void App::set_volume(int v, bool show, bool tell) {
   vol_ = std::min(100, std::max(0, v));
-  if (sleep_.fading(mono_ms())) { sleep_.off(); toast("Sleep timer off", Icon::Moon); }  // somebody is still awake
+  if (sleep_.fading(mono_ms())) { sleep_.off(); toast(tr("Sleep timer off"), Icon::Moon); }  // somebody is still awake
   st_.seti(hp_ ? "vol_hp" : "vol", vol_);
   apply_volume();
   if (tell) { vol_input_ = mono_ms(); vol_tell_ = true; }
@@ -635,7 +636,7 @@ void App::resume() {
 }
 void App::recall(int n) {
   std::string p = st_.get("preset" + std::to_string(n));
-  if (p.empty()) { toast(device::kTouch ? strf("Key %d is free. Hold it to save what is playing.", n) : strf("Preset %d is free. Hold the button to save what is playing.", n), Icon::Star); return; }
+  if (p.empty()) { toast(device::kTouch ? strf(tr("Key %d is free. Hold it to save what is playing."), n) : strf(tr("Preset %d is free. Hold the button to save what is playing."), n), Icon::Star); return; }
   static const std::pair<const char*, Mode> kinds[] = {{"radio", Mode::Radio}, {"server", Mode::Server}, {"local", Mode::Local}, {"blu", Mode::Blu}};
   size_t bar = p.find('|');
   for (auto& k : kinds) if (p.compare(0, bar, k.first) == 0 && sources_[(int)k.second]) sources_[(int)k.second]->recall(p.substr(bar + 1));
@@ -643,12 +644,12 @@ void App::recall(int n) {
 void App::save_preset(int n) {
   std::string title, v = source() ? source()->bookmark(title) : "";
   if (v.empty()) {
-    toast(mode_ == Mode::None ? "Play a station first, then hold the button" : mode_ == Mode::Blu ? "Choose the music here first, then hold the button" : "This cannot be saved on a button");
+    toast(mode_ == Mode::None ? tr("Play a station first, then hold the button") : mode_ == Mode::Blu ? tr("Choose the music here first, then hold the button") : tr("This cannot be saved on a button"));
     return;
   }
   st_.set("preset" + std::to_string(n), v);
   st_.flush();
-  toast(strf("Preset %d: ", n) + title, Icon::Check);
+  toast(strf(tr("Preset %d: "), n) + title, Icon::Check);
   publish();
 }
 std::string App::preset_name(int n) {
@@ -679,8 +680,8 @@ void App::save_stations(const std::string& key, const std::vector<Station>& v) {
 void App::add_favorite(const Station& s) {
   auto v = stations("favs");
   auto i = std::find_if(v.begin(), v.end(), [&](const Station& x) { return x.url == s.url; });
-  if (i != v.end()) { v.erase(i); toast("Removed from favourites", Icon::Star); }
-  else { v.push_back(s); toast("Added to favourites", Icon::StarFull); }
+  if (i != v.end()) { v.erase(i); toast(tr("Removed from favourites"), Icon::Star); }
+  else { v.push_back(s); toast(tr("Added to favourites"), Icon::StarFull); }
   save_stations("favs", v);
 }
 void App::remember(const Station& s) {
@@ -759,16 +760,16 @@ void App::answer_ring(bool more) {
 #endif
   if (tone_) { trash(tone_); tone_.reset(); }
   set_power(false);
-  if (more) toast(strf(device::kTouch ? "Again in %d minutes" : "Again in %d minutes. Power button: off", AlarmClock::kSnoozeMinutes), Icon::Alarm);
+  if (more) toast(strf(device::kTouch ? tr("Again in %d minutes") : tr("Again in %d minutes. Power button: off"), AlarmClock::kSnoozeMinutes), Icon::Alarm);
 }
 void App::end_snooze() {
   clock_.off();
-  toast("Alarm off", Icon::Alarm);
+  toast(tr("Alarm off"), Icon::Alarm);
 }
 void App::set_sleep(int minutes) {
   sleep_.set(minutes, mono_ms());
   apply_volume();
-  toast(minutes ? strf("Off in %d minutes", minutes) : "Sleep timer off", Icon::Moon);
+  toast(minutes ? strf(tr("Off in %d minutes"), minutes) : tr("Sleep timer off"), Icon::Moon);
 }
 
 // ---- State ----

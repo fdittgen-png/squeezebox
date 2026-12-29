@@ -1,5 +1,6 @@
 // The radio as a whole: what is playing, which screen is shown, what each button does.
 #pragma once
+#include "lang.h"
 #include <condition_variable>
 #include <deque>
 #include <list>

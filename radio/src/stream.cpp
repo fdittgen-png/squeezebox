@@ -1,4 +1,5 @@
 #include "stream.h"
+#include "lang.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -444,10 +445,10 @@ bool NetStream::hls(const std::string& first_url, const std::string& body) {
 std::string stream_error(const std::string& e) {
   auto is = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* x) { return e == x; }); };
   if (e == "No network") return e;
-  if (e == "Protected stream") return "This station can only be heard in its own app";
-  if (is({"Not found", "Server not found", "Server error 410"})) return "The station is no longer at this address";
-  if (is({"Not a radio stream", "Empty playlist", "Playlist loop", "Invalid address", "Unsupported address", "No sound in this stream", "Too many redirects"})) return "There is no radio station at this address";
-  if (starts_with(e, "Server error 4")) return "The station does not let this device in";
-  if (is({"Connection lost", "Stream stopped", "Cannot resume"})) return "The station has stopped sending";
-  return "The station does not answer";
+  if (e == "Protected stream") return tr("This station can only be heard in its own app");
+  if (is({"Not found", "Server not found", "Server error 410"})) return tr("The station is no longer at this address");
+  if (is({"Not a radio stream", "Empty playlist", "Playlist loop", "Invalid address", "Unsupported address", "No sound in this stream", "Too many redirects"})) return tr("There is no radio station at this address");
+  if (starts_with(e, "Server error 4")) return tr("The station does not let this device in");
+  if (is({"Connection lost", "Stream stopped", "Cannot resume"})) return tr("The station has stopped sending");
+  return tr("The station does not answer");
 }
