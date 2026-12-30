@@ -31,7 +31,7 @@ constexpr const char* kCpu = "baby";
 constexpr int kWidth = 320, kHeight = 240;        // portrait panel, turned while copying, 16 bit
 constexpr int kFrameMs = 60;
 constexpr int kMaxRate = 48000;
-constexpr int kIdleMs = 20000;                    // amplifier off after this much silence
+constexpr int kIdleMs = 15 * 60000;               // amplifier off after this much silence; on again soon after, it clicks
 constexpr const char* kReady = "Ready. Turn the big knob and press it to choose.";
 #endif
 }  // namespace device
