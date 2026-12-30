@@ -199,7 +199,7 @@ void App::tick() {
   if (t / 60 != last_minute_) { last_minute_ = t / 60; dirty_ = true; }
   AlarmEntry due;
   if (clock_.due(t, due)) { save_alarms(); ring(due); }
-  if (clock_.ringing()) silence_check();
+  if (clock_.ringing()) { save_alarms(); silence_check(); }  // one set for once may have passed meanwhile
   if (sleep_.over(now)) switch_off();
   if (clock_.ringing() || sleep_.on()) apply_volume();  // both change it as time goes by
   // Tell the source about the knob, but not for every click of it.
