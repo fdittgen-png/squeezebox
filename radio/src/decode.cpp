@@ -630,9 +630,10 @@ class Ogg : public Decoder {
       o += 4;
       if (l > n - o) break;
       std::string s((const char*)p + o, l), k = lower(s.substr(0, s.find('=')));
+      o += l;
+      if (k.size() == s.size()) continue;  // no "=": not a comment
       if (k == "title") t = s.substr(6);
       if (k == "artist") artist = s.substr(7);
-      o += l;
     }
     if (!t.empty()) title = artist.empty() ? t : artist + " - " + t;
   }

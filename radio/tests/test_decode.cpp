@@ -2,6 +2,8 @@
 #include <cmath>
 #include <cstring>
 
+#include "ogg/ogg.h"
+
 #include "../src/decode.h"
 #include "../src/dsp.h"
 #include "../src/util.h"
@@ -46,6 +48,28 @@ static Got play(const std::string& data, const std::string& hint) {
   return g;
 }
 
+// An Opus stream with these comments and a moment of silence
+static std::string opus(const std::vector<std::string>& comments) {
+  auto le = [](size_t n) { return std::string{(char)n, (char)(n >> 8), 0, 0}; };
+  std::string tags = "OpusTags" + le(0) + le(comments.size()), out;
+  for (auto& c : comments) tags += le(c.size()) + c;
+  std::string packets[] = {std::string("OpusHead\1\1\0\0\x80\xBB\0\0\0\0\0", 19), tags, "\xF8\xFF\xFE"};
+  ogg_stream_state st;
+  ogg_stream_init(&st, 1);
+  for (int i = 0; i < 3; i++) {
+    ogg_packet p{};
+    p.packet = (unsigned char*)&packets[i][0];
+    p.bytes = (long)packets[i].size();
+    p.b_o_s = i == 0;
+    p.packetno = i;
+    ogg_stream_packetin(&st, &p);
+    ogg_page g;
+    while (ogg_stream_flush(&st, &g)) out.append((char*)g.header, g.header_len).append((char*)g.body, g.body_len);
+  }
+  ogg_stream_clear(&st);
+  return out;
+}
+
 void test_decode() {
   struct { const char* f; const char* hint; const char* codec; int rate; double noise; } t[] = {
       {"tone.mp3", "audio/mpeg", "MP3", 44100, -70},   {"tone.aac", "audio/aacp", "AAC", 44100, -43},
@@ -79,5 +103,9 @@ void test_decode() {
   CHECK_EQ(g.codec, std::string("Opus"));
   CHECK_EQ(g.title, std::string("Test - Tone"));
   CHECK(g.frames > 260000);
+  // Comments without "=" are passed over
+  g = play(opus({"TITLE", "artist", "title=Right"}), "ogg");
+  CHECK_EQ(g.title, std::string("Right"));
+  CHECK_EQ(g.frames, 960);
   CHECK_EQ(play("<html>not audio at all</html>", "text/html").frames, 0);
 }
