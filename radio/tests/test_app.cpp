@@ -60,6 +60,25 @@ std::string live() {
 }
 std::string station(TestServer& t, const char* name) { Station s; s.name = name; s.url = t.url(std::string("/") + name); return s.dump(); }
 
+#if !SB_TOUCH
+void home_follows() {  // the first line of the home screen follows the music while it is shown
+  TestServer t([](const std::string&, const std::string&) { return live(); });
+  Bench b(Bench::Set{{"last", station(t, "Morgen")}});
+  App& a = *b.a;
+  a.take(Mode::Radio);
+  a.home();
+  auto list = [&] { return dynamic_cast<ListScreen*>(a.top()); };
+  auto line = [&](Icon i) { return [&, i] { return list() && list()->rows[0].sub == "Morgen" && list()->rows[0].icon == i; }; };
+  CHECK(line(Icon::Pause)());
+  list()->select(1);
+  std::string chosen = list()->rows[1].text;
+  a.toggle();  // as from a phone: the home screen stays
+  CHECK(b.until(line(Icon::Play), 3000));
+  a.toggle();
+  CHECK(b.until(line(Icon::Pause), 3000));
+  CHECK_EQ(list()->rows[list()->sel].text, chosen);  // the choice stays where it was
+}
+#endif
 void server_position() {  // it goes on evenly while the state is asked for again
   TestServer t([](const std::string&, const std::string&) {
     return ok("application/json", "{\"result\":{\"mode\":\"play\",\"time\":10,\"duration\":100000,\"playlist_loop\":[{\"title\":\"T\"}]}}");
@@ -266,5 +285,8 @@ void test_app() {
   alarm();
   no_network();
   silent_alarm();
+#if !SB_TOUCH
+  home_follows();
+#endif
   server_position();
 }

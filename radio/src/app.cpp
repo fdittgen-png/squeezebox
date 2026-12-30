@@ -217,6 +217,11 @@ void App::tick() {
     NowPlaying n = this->now();
     if (n.total && n.secs != seconds_) { seconds_ = n.secs; dirty_ = true; }
   }
+  if (!device::kTouch && stack_.size() == 1) {  // the home screen names what is playing
+    NowPlaying n = this->now();
+    std::string k = strf("%d %d ", (int)n.mode, n.playing) + n.title;
+    if (k != home_now_) { home_now_ = k; refresh_home(); }
+  }
   if (now - last_input_ > kIdleMenuMs && top() && !top()->keep()) {
     if (!st_.get("country").empty()) { stack_.resize(1); refresh_home(); show_now(); }
   }

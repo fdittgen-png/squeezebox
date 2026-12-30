@@ -248,6 +248,7 @@ class App {
   bool dirty_ = true;
   int64_t last_input_ = 0, last_tick_ = 0, last_slow_ = 0, last_frame_ = 0;
   int seconds_ = -1;              // of the song, as last drawn
+  std::string home_now_;  // what the home screen says about the music
 
   // screens
   std::vector<std::shared_ptr<Screen>> stack_;
