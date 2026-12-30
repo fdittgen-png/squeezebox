@@ -153,6 +153,18 @@ static void server() {
   for (auto& c : Lms::action(p, p.items[1], "go", "Bach")) j += c + " ";
   CHECK_EQ(j, std::string("s search:Bach "));
   CHECK(p.items[1].input && !p.items[1].playable);
+  // Lines that are buttons, as Lyrion sends them for an album and for an episode
+  p = Lms::parse(Json::parse("{\"count\":5,\"item_loop\":["
+    "{\"text\":\"Add to end\",\"type\":\"text\",\"style\":\"item_add\",\"actions\":{\"go\":{\"cmd\":[\"playlistcontrol\"],\"params\":{\"cmd\":\"add\"},\"nextWindow\":\"parent\"}}},"
+    "{\"text\":\"Play next\",\"style\":\"item_insert\",\"actions\":{\"go\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"Play\",\"style\":\"item_play\",\"actions\":{\"go\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"Play\",\"type\":\"text\",\"style\":\"itemplay\",\"actions\":{\"play\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"A song\",\"type\":\"audio\",\"style\":\"itemplay\",\"actions\":{\"play\":{\"cmd\":[\"x\"]}}}]}"));
+  std::string orders;
+  for (auto& it : p.items) { orders += it.order + ";"; CHECK(it.playable && !it.opens); }
+  CHECK_EQ(orders, std::string("add;insert;play;play;;"));
+  p = Lms::parse(Json::parse("{\"count\":1,\"item_loop\":[{\"text\":\"App\",\"window\":{\"icon-id\":\"plugins/a.png\"},\"actions\":{\"go\":{\"cmd\":[\"a\",\"items\"]}}}]}"));
+  CHECK_EQ(p.items[0].icon, std::string("plugins/a.png"));
 }
 static void server_menu() {
   std::string l;

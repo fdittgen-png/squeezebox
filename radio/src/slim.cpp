@@ -440,7 +440,7 @@ SlimPage Lms::parse(const Json& r) {
     auto lines = split(to_utf8(it["text"].s()), '\n');
     m.text = trim(lines[0]);
     for (size_t i = 1; i < lines.size(); i++) m.sub += (i > 1 ? ", " : "") + trim(lines[i]);
-    m.icon = it["icon-id"].s(it["icon"].s());
+    m.icon = it["icon-id"].s(it["icon"].s(it["window"]["icon-id"].s()));  // the top menu has it in "window"
     std::string style = it["style"].s();
     m.passive = style == "itemNoAction" || style == "itemNoActionPlay";
     m.input = (bool)it["input"];
@@ -448,6 +448,11 @@ SlimPage Lms::parse(const Json& r) {
     if (it["radio"]) m.check = it["radio"].i() != 0;
     m.playable = !action(p, m, "play").empty();
     m.opens = !action(p, m, "go").empty() && style != "itemplay";
+    // Songs in a list are "itemplay" too, the button of that style is a plain text.
+    if (style == "item_add") m.order = "add";
+    else if (style == "item_insert") m.order = "insert";
+    else if (style == "item_play" || style == "item_playall" || (style == "itemplay" && it["type"].s() == "text")) m.order = "play";
+    if (!m.order.empty()) { m.playable |= m.opens; m.opens = false; }
     if (!m.text.empty()) p.items.push_back(m);
   }
   return p;

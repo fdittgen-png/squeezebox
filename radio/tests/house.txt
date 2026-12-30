@@ -120,4 +120,25 @@ shot PICS/32-preset2.ppm
 click 4
 wait 1500
 shot PICS/34-blurecall.ppm
+click home
+wait 300
+choose Musikzimmer
+wait 900
+shot PICS/40-server.ppm
+choose Episode
+wait 900
+shot PICS/41-buttons.ppm
+choose Add to end
+wait 400
+shot PICS/42-added.ppm
+wait 300
+choose Episode
+wait 900
+choose Play next
+wait 400
+choose Episode
+wait 900
+choose Start
+wait 1500
+shot PICS/43-played.ppm
 quit x

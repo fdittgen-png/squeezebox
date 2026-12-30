@@ -73,6 +73,7 @@ struct SlimItem {
   Json raw;
   bool playable = false, opens = false, input = false, passive = false;
   int check = -1;  // -1 none, otherwise off/on
+  std::string order;  // play, add or insert: the line is a button for this, not something to open
 };
 struct SlimPage {
   std::string title, error;
