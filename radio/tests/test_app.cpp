@@ -60,6 +60,24 @@ std::string live() {
 }
 std::string station(TestServer& t, const char* name) { Station s; s.name = name; s.url = t.url(std::string("/") + name); return s.dump(); }
 
+void server_position() {  // it goes on evenly while the state is asked for again
+  TestServer t([](const std::string&, const std::string&) {
+    return ok("application/json", "{\"result\":{\"mode\":\"play\",\"time\":10,\"duration\":100000,\"playlist_loop\":[{\"title\":\"T\"}]}}");
+  });
+  std::unique_ptr<ServerSource> srv;  // outlives the program's threads
+  Bench b(Bench::Set{});
+  App& a = *b.a;
+  srv.reset(new ServerSource(a));
+  srv->connect("127.0.0.1", t.port, "Test");
+  a.take(Mode::Server);
+  auto now = [&] { srv->background(); NowPlaying n; srv->now(n); return n; };
+  CHECK(b.until([&] { return now().playing; }, 5000));
+  int most = 0, asked = t.connections;
+  srv->skip(true);
+  b.until([&] { most = std::max(most, now().secs); return false; }, 2500);
+  CHECK(t.connections > asked + 1);  // the command, and the state after it
+  CHECK(most >= 10 && most < 15);
+}
 void alarm() {
   TestServer t([](const std::string&, const std::string&) { return live(); });
   Bench b(Bench::Set{{"last", station(t, "Morgen")}, {"vol", "60"}, {"alarm_volume", "40"}});
@@ -234,4 +252,5 @@ void test_app() {
   alarm();
   no_network();
   silent_alarm();
+  server_position();
 }

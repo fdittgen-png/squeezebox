@@ -150,7 +150,7 @@ void ServerSource::leave() {
   if (slim_) slim_->stop_local();
 }
 void ServerSource::take() { block_ = 0; a_.take(mode); }
-void ServerSource::seek(int s) { cmd({"time", std::to_string(s)}); state_.secs = s; at_ = mono_ms(); }
+void ServerSource::seek(int s) { cmd({"time", std::to_string(s)}); state_.secs = s; at_ = since_ = mono_ms(); }
 std::string ServerSource::bookmark(std::string& nm) {
   if (url.empty()) return "";
   nm = state_.title;
@@ -196,6 +196,7 @@ void ServerSource::poll() {
       if (n.title.empty()) n.title = remote;
       n.source = label();
       n.secs = (int)j["time"].i();
+      since_ = at_;
       n.total = (int)j["duration"].i();
       n.can_seek = n.total > 0;
       n.can_skip = j["playlist_tracks"].i() > 1 || j["remote"].i();
@@ -220,7 +221,7 @@ void ServerSource::now(NowPlaying& n) {
   n.mode = mode;
   if (n.source.empty()) n.source = label();
   if (lost()) { n.playing = false; n.error = "The music server does not answer"; return; }
-  if (n.playing) n.secs += (int)((mono_ms() - at_) / 1000);
+  if (n.playing) n.secs += (int)((mono_ms() - since_) / 1000);
   n.quality = quality(slim_ ? slim_->info() : TrackInfo());
 }
 
