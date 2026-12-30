@@ -241,7 +241,7 @@ class App {
   bool ord_busy_ = false;
   std::atomic<int> trash_{0};
   // Pictures come from slow servers all over the world. They must not hold up a command or a list.
-  Pool jobs_{3}, pictures_{2, 15};  // pictures only get the time that sound leaves
+  Pool jobs_{3}, pictures_{device::kTouch ? 2 : 1, 15};  // pictures only get the time that sound leaves; one large one at a time fits on the Radio
   bool looking_ = false;          // the job that asks the hardware is on its way
   std::atomic<bool> quit_{false};
   int code_ = 0;

@@ -242,9 +242,23 @@ void pictures_give_way() {
   CHECK_EQ(low, 15);
   CHECK_EQ(normal, before);
 }
+void large_pictures() {
+  auto bmp = [](int w, int h) {  // white, 24 bit
+    std::string s = "BM";
+    auto le = [&](uint32_t v, int n) { for (; n--; v >>= 8) s += (char)v; };
+    le(54 + w * h * 3, 4); le(0, 4); le(54, 4); le(40, 4); le(w, 4); le(h, 4); le(1, 2); le(24, 2);
+    for (int i = 0; i < 6; i++) le(0, 4);
+    return s + std::string((size_t)w * h * 3, '\xFF');
+  };
+  const int most = device::kTouch ? 2300 : 1500;  // multiples of 4, so that no line needs filling
+  Image i = Image::decode(bmp(most, most), 120);
+  CHECK(i.w == 120 && i.h == 120 && i.rgba[0] == 255);
+  CHECK(!Image::decode(bmp(most + 4, most), 120));
+}
 }  // namespace
 void test_app() {
   pictures_give_way();
+  large_pictures();
   presets();
   server_gone();
   server_fades();
