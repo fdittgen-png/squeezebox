@@ -97,6 +97,12 @@ void test_decode() {
     play(bad, x.hint);
     play(d.substr(0, d.size() / 2), x.hint);
   }
+  // A sound description that is too short for its version: nothing behind it may be read
+  auto box = [](const char* type, const std::string& body) { size_t n = body.size() + 8; return std::string{0, 0, (char)(n >> 8), (char)n} + type + body; };
+  std::string entry(36, '\0');
+  entry[9] = 1;
+  std::string far("\x7F\xFF\xFF\xF0" "free", 8);
+  CHECK_EQ(play(box("ftyp", "M4A 0000") + box("moov", box("stbl", box("stsd", std::string(8, '\0') + box("mp4a", entry))) + box("free", "") + far), "mp4").frames, 0);
   // Two songs back to back in one Ogg stream, as Icecast sends them.
   std::string a = read_file(TEST_DATA "/tone.ogg"), b = read_file(TEST_DATA "/tone.oga", 1 << 22), c = read_file(TEST_DATA "/tone.opus");
   Got g = play(a + b + c, "ogg");
