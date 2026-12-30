@@ -85,7 +85,8 @@ class Lms {
  public:
   Lms(const std::string& ip, int port, const std::string& player) : ip_(ip), port_(port), id_(player) {}
   Json request(const std::vector<std::string>& cmd, std::string* err = nullptr);
-  SlimPage home();                                     // top menu as a flat list, best entries first
+  SlimPage home(const std::string& folder = "home");   // the top menu, or a folder of it
+  static SlimPage arrange(const SlimPage& all, const std::string& folder);  // the server sends all folders in one list
   SlimPage page(const std::vector<std::string>& cmd, int start = 0);
   // What `verb` (go, play, add) on an item means as a command; empty when it has no such action.
   static std::vector<std::string> action(const SlimPage& p, const SlimItem& it, const std::string& verb, const std::string& typed = "");

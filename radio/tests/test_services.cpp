@@ -154,6 +154,22 @@ static void server() {
   CHECK_EQ(j, std::string("s search:Bach "));
   CHECK(p.items[1].input && !p.items[1].playable);
 }
+static void server_menu() {
+  std::string l;
+  auto add = [&](const char* id, const char* node, int weight, bool group = false) {
+    l += strf("%s{\"id\":\"%s\",\"text\":\"%s\",\"node\":\"%s\",\"weight\":%d,%s}", l.empty() ? "" : ",", id, id, node, weight, group ? "\"isANode\":1" : "\"actions\":{\"go\":{\"cmd\":[\"x\"]}}");
+  };
+  add("favorites", "home", 100); add("opmlmyapps", "home", 80); add("opmlapplepodcasts", "", 25); add("opmlsounds", "", 26);
+  add("globalSearch", "home", 22); add("radios", "home", 20); add("opmllocal", "radios", 20); add("myMusic", "home", 11, true);
+  add("myMusicArtistsAlbumArtists", "myMusic", 9); add("myMusicArtistsAllArtists", "myMusic", 11); add("myMusicAlbums", "myMusic", 20);
+  add("randomplay", "myMusic", 60, true); add("randomtracks", "randomplay", 10); add("empty", "home", 1, true);
+  add("settingsAudio", "settings", 35, true); add("settingsXfade", "settingsAudio", 30); add("stray", "elsewhere", 1);
+  SlimPage all = Lms::parse(Json::parse("{\"count\":17,\"item_loop\":[" + l + "]}"));
+  auto menu = [&](const char* folder) { std::string s; for (auto& i : Lms::arrange(all, folder).items) { s += i.text + " "; CHECK(i.opens); } return s; };
+  CHECK_EQ(menu("home"), std::string("myMusic myMusicAlbums myMusicArtistsAlbumArtists radios globalSearch opmlapplepodcasts opmlmyapps favorites stray "));
+  CHECK_EQ(menu("myMusic"), std::string("myMusicArtistsAlbumArtists myMusicArtistsAllArtists myMusicAlbums randomplay "));
+  CHECK_EQ(menu("randomplay"), std::string("randomtracks "));
+}
 static void alarms() {
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
   tzset();
@@ -175,4 +191,4 @@ static void alarms() {
   auto noon = [&](const char* cc) { for (auto& c : countries()) if (!strcmp(c.code, cc)) { setenv("TZ", c.tz, 1); tzset(); time_t t = at(2026, 7, 1, 12, 0); tm u; gmtime_r(&t, &u); return u.tm_hour; } return -1; };
   CHECK_EQ(noon("DE"), 10); CHECK_EQ(noon("GB"), 11); CHECK_EQ(noon("US"), 16); CHECK_EQ(noon("AU"), 2); CHECK_EQ(noon("JP"), 3); CHECK_EQ(noon("BR"), 15);
 }
-void test_services() { buttons(); wifi(); bluos(); airplay(); stations(); server(); alarms(); }
+void test_services() { buttons(); wifi(); bluos(); airplay(); stations(); server(); server_menu(); alarms(); }

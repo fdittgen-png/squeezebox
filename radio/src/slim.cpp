@@ -465,18 +465,30 @@ SlimPage Lms::page(const std::vector<std::string>& cmd, int start) {
   p.start = start;
   return p;
 }
-SlimPage Lms::home() {
-  SlimPage all = page({"menu", "direct:1"});
+SlimPage Lms::home(const std::string& folder) { return arrange(page({"menu", "direct:1"}), folder); }
+SlimPage Lms::arrange(const SlimPage& all, const std::string& folder) {
   SlimPage p = all;
   p.items.clear();
+  auto has = [&](const std::string& id, const char* key) { return std::any_of(all.items.begin(), all.items.end(), [&](const SlimItem& x) { return x.raw[key].s() == id; }); };
   std::vector<std::pair<double, SlimItem>> v;
-  for (auto& it : all.items) {
+  for (auto it : all.items) {
     std::string node = it.raw["node"].s(), id = it.raw["id"].s();
-    if (it.raw["isANode"].i() || !(it.opens || it.playable)) continue;
+    bool group = it.raw["isANode"].i();
+    if (group ? !has(id, "node") : !(it.opens || it.playable)) continue;
     // Things this radio does itself, or that make no sense here
-    if (node == "settings" || node.find("Settings") != std::string::npos || node == "advancedSettings" || node == "hidden" || id == "playerpower" || starts_with(id, "settings")) continue;
-    double w = it.raw["weight"].i(100) + (node == "home" ? 0 : node == "myMusic" ? 200 : 400);
-    v.emplace_back(w, it);
+    if (node == "settings" || node.find("Settings") != std::string::npos || node == "hidden" || id == "playerpower" || starts_with(id, "settings") || id == "opmlsounds") continue;
+    double w = it.raw["weight"].i(100);
+    // What belongs to an entry that is not there would be lost: it goes to the end of the top menu.
+    bool lost = node != "home" && !node.empty() && !has(node, "id");
+    if (folder != "home" ? node != folder : node != "home" && !node.empty() && !lost) {
+      // Albums and artists are also one step nearer, right after the folder with the music.
+      if (folder != "home" || node != "myMusic") continue;
+      if (id == "myMusicAlbums") w = 12;
+      else if (id == "myMusicArtists" || id == "myMusicArtistsAlbumArtists") w = 13;
+      else continue;
+    }
+    if (group) it.opens = true;
+    v.emplace_back(lost ? w + 400 : w, it);
   }
   std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   for (auto& x : v) p.items.push_back(x.second);

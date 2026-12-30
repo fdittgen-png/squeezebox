@@ -158,7 +158,7 @@ void App::open_page(const std::string& title, std::vector<std::string> cmd) {
   s->retry = [=, this] {
     async([=, this]() -> std::function<void()> {
       Lms l(ip, port, id);
-      auto p = std::make_shared<SlimPage>(cmd.empty() ? l.home() : l.page(cmd));
+      auto p = std::make_shared<SlimPage>(cmd.empty() ? l.home() : cmd[0] == "folder" ? l.home(cmd[1]) : l.page(cmd));
       return [this, w, p] {
         auto s = w.lock();
         if (!s) return;
@@ -208,6 +208,7 @@ void App::fill_page(const List& s, const std::shared_ptr<SlimPage>& p) {
 }
 void App::use_item(const std::shared_ptr<SlimPage>& p, size_t i, const std::string& verb) {
   const SlimItem& it = p->items[i];
+  if (it.raw["isANode"].i()) { open_page(it.text, {"folder", it.raw["id"].s()}); return; }
   if (it.input && verb == "go") {
     std::string title = it.raw["input"]["title"].s(it.text);
     push(std::make_shared<TextScreen>(title, false, "", [this, p, i, title](std::string t) {

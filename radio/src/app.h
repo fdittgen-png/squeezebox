@@ -199,7 +199,7 @@ class App {
   void open_genres();
   void open_countries(bool pick, std::function<void(const Country&)> f);
   void open_server();
-  void open_page(const std::string& title, std::vector<std::string> cmd);  // no command: the top menu
+  void open_page(const std::string& title, std::vector<std::string> cmd);  // no command: the top menu; "folder", ID: a part of it
   void fill_page(const std::shared_ptr<ListScreen>& s, const std::shared_ptr<SlimPage>& p);
   void use_item(const std::shared_ptr<SlimPage>& p, size_t i, const std::string& verb);
   void open_blu();
