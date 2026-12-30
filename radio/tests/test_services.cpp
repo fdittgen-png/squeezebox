@@ -163,6 +163,17 @@ static void server() {
   std::string orders;
   for (auto& it : p.items) { orders += it.order + ";"; CHECK(it.playable && !it.opens); }
   CHECK_EQ(orders, std::string("add;insert;play;play;;"));
+  // Going on with the album or playlist from this song comes first, so it is what a second press does
+  p = Lms::parse(Json::parse("{\"count\":3,\"item_loop\":["
+    "{\"text\":\"Add to end\",\"style\":\"item_add\",\"actions\":{\"go\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"Play this song\",\"style\":\"item_play\",\"actions\":{\"go\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"Play all songs\",\"style\":\"item_playall\",\"actions\":{\"go\":{\"cmd\":[\"app\",\"playlist\",\"playall\"],\"params\":{\"playIndex\":\"3\"}}}}]}"));
+  std::string texts;
+  for (auto& it : p.items) texts += it.text + ";";
+  CHECK_EQ(texts, std::string("Play all songs;Add to end;Play this song;"));
+  j.clear();
+  for (auto& c : Lms::action(p, p.items[0], "go")) j += c + " ";
+  CHECK_EQ(j, std::string("app playlist playall playIndex:3 "));
   p = Lms::parse(Json::parse("{\"count\":1,\"item_loop\":[{\"text\":\"App\",\"window\":{\"icon-id\":\"plugins/a.png\"},\"actions\":{\"go\":{\"cmd\":[\"a\",\"items\"]}}}]}"));
   CHECK_EQ(p.items[0].icon, std::string("plugins/a.png"));
 }

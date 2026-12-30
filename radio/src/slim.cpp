@@ -455,6 +455,8 @@ SlimPage Lms::parse(const Json& r) {
     if (!m.order.empty()) { m.playable |= m.opens; m.opens = false; }
     if (!m.text.empty()) p.items.push_back(m);
   }
+  // The choices for a song: first the one that goes on with the rest of the album or playlist, the others play one song.
+  std::stable_partition(p.items.begin(), p.items.end(), [](const SlimItem& m) { return m.raw["style"].s() == "item_playall"; });
   return p;
 }
 SlimPage Lms::page(const std::vector<std::string>& cmd, int start) {
