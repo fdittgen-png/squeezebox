@@ -4,6 +4,9 @@ New software for two devices that Logitech no longer maintains: internet radio, 
 BluOS, alarm, and on the Touch music from SD card and USB. It replaces the user interface and the player.
 Kernel, drivers and boot loader stay as they are, and the original software stays on the device as a fallback.
 
+**[Download the setup app for Windows](https://github.com/fdittgen-png/squeezebox/raw/downloads/SqueezeboxSetup.exe)**. Not tested on a real device
+yet: please start with the trial, which installs nothing. [How to install](radio/docs/install.md)
+
 | Squeezebox Radio | Squeezebox Touch |
 |---|---|
 | ![Screens of the Radio](radio/docs/screens.png) | ![Screens of the Touch](radio/docs/screens-touch.png) |
@@ -48,7 +51,7 @@ Why the music services do not play on their own: [the reasons, with sources](rad
 With one app for Windows, for both devices. It finds the device in the network, starts a trial that changes nothing,
 installs, and brings the original software back.
 
-- **[Download](https://github.com/fdittgen-png/squeezebox/releases)**: SqueezeboxSetup.exe, under *Assets* of the newest preview. It appears there when this version is merged.
+- **[Download SqueezeboxSetup.exe](https://github.com/fdittgen-png/squeezebox/raw/downloads/SqueezeboxSetup.exe)** for Windows ([version, checksum and sources](https://github.com/fdittgen-png/squeezebox/tree/downloads#readme))
 - **[How to install](radio/docs/install.md)**, and how to go back
 
 ## What is where

@@ -6,7 +6,7 @@ Do the trial first.
 
 ## With the setup app for Windows
 
-1. Download **SqueezeboxSetup.exe** from the [releases](https://github.com/fdittgen-png/squeezebox/releases) and start it.
+1. Download **[SqueezeboxSetup.exe](https://github.com/fdittgen-png/squeezebox/raw/downloads/SqueezeboxSetup.exe)** and start it.
    Windows warns about an unknown publisher, because the app is not signed: choose *More info*, then *Run anyway*.
 2. On the device, once: Settings, Advanced, Remote Login, tick *Enable SSH*.
    The app finds it by itself. If it does not, enter the address that this screen of the device shows.
