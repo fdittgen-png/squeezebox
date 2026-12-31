@@ -346,10 +346,15 @@ void App::toast(const std::string& s, Icon i) {
 const Image* App::image(const std::string& url, int size) {
   if (url.empty()) return nullptr;
   std::string key = std::to_string(size) + url;
-  for (auto i = pics_.begin(); i != pics_.end(); ++i)
-    if (i->key == key) { pics_.splice(pics_.begin(), pics_, i); return i->done ? &pics_.front().im : nullptr; }
-  auto wanted = std::make_shared<std::atomic<bool>>(true);
-  pics_.push_front({key, Image(), false, wanted});
+  auto i = std::find_if(pics_.begin(), pics_.end(), [&](const Pic& p) { return p.key == key; });
+  if (i != pics_.end()) {
+    pics_.splice(pics_.begin(), pics_, i);
+    if (!i->done) return nullptr;
+    // One that did not come is asked for again, a few times: the server or the network may have been busy.
+    if (i->im || i->tries > 3 || mono_ms() < i->again || !starts_with(url, "http")) return &i->im;
+    i->done = false;
+  } else pics_.push_front({key, Image(), false, std::make_shared<std::atomic<bool>>(true)});
+  auto wanted = pics_.front().wanted;
   while (pics_.size() > (device::kTouch ? 80 : 40)) { *pics_.back().wanted = false; pics_.pop_back(); }  // scrolled past: not worth loading
   std::string air = starts_with(url, "airplay:") ? air_.picture() : "";
   on(pictures_, [this, url, key, size, air, wanted]() -> std::function<void()> {
@@ -366,7 +371,7 @@ const Image* App::image(const std::string& url, int size) {
     if (b.empty() && !http_fetch(url, b, o, 3 << 20)) b.clear();
     Image im = Image::decode(b, size);
 #endif
-    return [this, key, im] { for (auto& p : pics_) if (p.key == key) { p.im = im; p.done = true; dirty_ = true; } };
+    return [this, key, im] { for (auto& p : pics_) if (p.key == key) { p.im = im; p.done = true; p.again = mono_ms() + 3000 * ++p.tries; dirty_ = true; } };
   });
   return nullptr;
 }

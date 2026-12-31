@@ -256,7 +256,7 @@ class App {
   std::string toast_;
   Icon toast_icon_ = Icon::Info;
   int64_t toast_since_ = 0, toast_until_ = 0, vol_until_ = 0;
-  struct Pic { std::string key; Image im; bool done = false; std::shared_ptr<std::atomic<bool>> wanted; };
+  struct Pic { std::string key; Image im; bool done = false; std::shared_ptr<std::atomic<bool>> wanted; int tries = 0; int64_t again = 0; };
   std::list<Pic> pics_;
 
   // playing

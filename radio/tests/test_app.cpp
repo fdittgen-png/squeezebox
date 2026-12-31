@@ -261,14 +261,31 @@ void pictures_give_way() {
   CHECK_EQ(low, 15);
   CHECK_EQ(normal, before);
 }
+std::string bmp(int w, int h) {  // white, 24 bit
+  std::string s = "BM";
+  auto le = [&](uint32_t v, int n) { for (; n--; v >>= 8) s += (char)v; };
+  le(54 + w * h * 3, 4); le(0, 4); le(54, 4); le(40, 4); le(w, 4); le(h, 4); le(1, 2); le(24, 2);
+  for (int i = 0; i < 6; i++) le(0, 4);
+  return s + std::string((size_t)w * h * 3, '\xFF');
+}
+void picture_again() {  // one that did not come is asked for again, but not for ever
+  std::atomic<int> late{0}, never{0};
+  TestServer t([&](const std::string& path, const std::string&) {
+    if (path == "/never") { never++; return std::string("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"); }
+    return ++late < 2 ? std::string("HTTP/1.1 500 Busy\r\nContent-Length: 0\r\n\r\n") : ok("image/bmp", bmp(8, 8));
+  });
+  Bench b(Bench::Set{});
+  auto have = [&](const char* p) { const Image* im = b.a->image(t.url(p), 40); return im && *im; };
+  CHECK(!b.until([&] { return have("/late"); }, 1500));
+  CHECK_EQ((int)late, 1);  // not at once
+  CHECK(b.until([&] { return have("/late"); }, 4000));
+  b.run(300);
+  CHECK(have("/late"));
+  CHECK_EQ((int)late, 2);
+  b.until([&] { return have("/never"); }, 19500);  // after 3, 6 and 9 seconds
+  CHECK_EQ((int)never, 4);
+}
 void large_pictures() {
-  auto bmp = [](int w, int h) {  // white, 24 bit
-    std::string s = "BM";
-    auto le = [&](uint32_t v, int n) { for (; n--; v >>= 8) s += (char)v; };
-    le(54 + w * h * 3, 4); le(0, 4); le(54, 4); le(40, 4); le(w, 4); le(h, 4); le(1, 2); le(24, 2);
-    for (int i = 0; i < 6; i++) le(0, 4);
-    return s + std::string((size_t)w * h * 3, '\xFF');
-  };
   const int most = device::kTouch ? 2300 : 1500;  // multiples of 4, so that no line needs filling
   Image i = Image::decode(bmp(most, most), 120);
   CHECK(i.w == 120 && i.h == 120 && i.rgba[0] == 255);
@@ -277,6 +294,7 @@ void large_pictures() {
 }  // namespace
 void test_app() {
   pictures_give_way();
+  picture_again();
   large_pictures();
   presets();
   server_gone();
