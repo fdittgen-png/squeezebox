@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <dirent.h>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/rtc.h>
@@ -59,7 +59,11 @@ void InputLogic::raw(int type, int code, int value, int64_t now) {
     }
   } else if (type == EV_REL && code == REL_WHEEL) out.push_back({Event::Turn, Key::None, -value});
   else if (type == EV_REL && code == REL_MISC) out.push_back({Event::Volume, Key::None, -value});
-  else if (type == EV_SW && code == 1) out.push_back({Event::Click, Key::Power, 0, true});
+  else if (type == EV_SW && code == SW_TABLET_MODE) {
+    // The Radio reports its remote control's lid here, the Touch its proximity sensor.
+    if (!device::kTouch) out.push_back({Event::Click, Key::Power, 0, true});
+    else if (value) out.push_back({Event::Near});
+  }
   else if (type == EV_MSC && code == MSC_RAW) {
     if (value == 0) {  // repeat code
       if (ir_ != Key::None) ir_last_ = now;
@@ -86,6 +90,67 @@ void InputLogic::tick(int64_t now) {
   } else if (!ir_held_ && now - ir_down_ >= kIrHoldMs) { ir_held_ = true; out.push_back({Event::Hold, ir_, 0, true}); }
 }
 
+// ---- Touch ----
+void TouchLogic::raw(int type, int code, int value, int64_t now) {
+  if (type == EV_ABS && code == ABS_X) ax_ = value;
+  else if (type == EV_ABS && code == ABS_Y) ay_ = value;
+  else if (type == EV_ABS && code == ABS_MISC) fingers_ = value;
+  else if (type == EV_SYN && code == SYN_REPORT) sync(now);
+}
+void TouchLogic::sync(int64_t now) {
+  // The panel is mounted upside down against the controller.
+  auto px = [](int v, int max, int size) { return std::min(size - 1, std::max(0, size - 1 - (int)((int64_t)v * size / (max + 1)))); };
+  if (fingers_ <= 0) {
+    if (!down_) return;
+    down_ = false;
+    Event u{Event::Up};
+    u.x = x_; u.y = y_;
+    if (!moved_ && !long_) { Event t = u; t.type = Event::Tap; out.push_back(t); }
+    // The speed at the end comes from the last tenth of a second, a finger that rested first has none.
+    if (moved_ && trail_.size() > 1 && now - trail_.back().t < 60) {
+      int64_t dt = trail_.back().t - trail_.front().t;
+      if (dt > 0) { u.dx = (int)((trail_.back().x - trail_.front().x) * 1000 / dt); u.dy = (int)((trail_.back().y - trail_.front().y) * 1000 / dt); }
+    }
+    out.push_back(u);
+    return;
+  }
+  int x = px(ax_, mx_, w_), y = px(ay_, my_, h_);
+  if (!down_) {
+    down_ = true;
+    moved_ = long_ = false;
+    x_ = x0_ = x; y_ = y0_ = y;
+    lx_ = ax_; ly_ = ay_;
+    t0_ = now;
+    trail_.assign(1, {now, x, y});
+    Event e{Event::Down};
+    e.x = x; e.y = y;
+    out.push_back(e);
+    return;
+  }
+  // The reported position trembles by about a pixel.
+  if (std::abs(ax_ - lx_) * (int64_t)w_ * 10 < 7 * (int64_t)mx_ && std::abs(ay_ - ly_) * (int64_t)h_ * 10 < 7 * (int64_t)my_) return;
+  lx_ = ax_; ly_ = ay_;
+  while (trail_.size() > 1 && now - trail_.front().t > 100) trail_.erase(trail_.begin());
+  trail_.push_back({now, x, y});
+  if (!moved_) {
+    if (std::abs(x - x0_) < 9 && std::abs(y - y0_) < 9) return;  // a tap may slip a little
+    moved_ = true;
+  }
+  if (x == x_ && y == y_) return;
+  Event e{Event::Drag};
+  e.x = x; e.y = y;
+  e.dx = x - x_; e.dy = y - y_;
+  x_ = x; y_ = y;
+  out.push_back(e);
+}
+void TouchLogic::tick(int64_t now) {
+  if (!down_ || moved_ || long_ || now - t0_ < 700) return;
+  long_ = true;
+  Event e{Event::Long};
+  e.x = x_; e.y = y_;
+  out.push_back(e);
+}
+
 Input::~Input() {
   stop_ = true;
   if (th_.joinable()) th_.join();
@@ -93,6 +158,7 @@ Input::~Input() {
 void Input::start(Fn fn, const std::string& dir) {
   fn_ = std::move(fn);
   std::vector<int> fds;
+  int touch = -1, max_x = 1, max_y = 1;
   for (int i = 0; i < 8; i++) {
     int fd = open((dir + "/event" + std::to_string(i)).c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) continue;
@@ -100,87 +166,42 @@ void Input::start(Fn fn, const std::string& dir) {
     ioctl(fd, EVIOCGNAME(sizeof name), name);
     logf("input: event%d is \"%s\"", i, name);
     fds.push_back(fd);
+    if (device::kTouch && strstr(name, "ClearPad")) {
+      input_absinfo x{}, y{};
+      if (ioctl(fd, EVIOCGABS(ABS_X), &x) >= 0 && ioctl(fd, EVIOCGABS(ABS_Y), &y) >= 0 && x.maximum > 0 && y.maximum > 0) { touch = fd; max_x = x.maximum; max_y = y.maximum; }
+    }
   }
-  th_ = std::thread([this, fds] { run(fds); });
+  if (device::kTouch && touch < 0) logf("input: no touch screen");
+  th_ = std::thread([=, this] { run(fds, touch, max_x, max_y); });
 }
-void Input::run(std::vector<int> fds) {
+void Input::run(std::vector<int> fds, int touch, int max_x, int max_y) {
   // The kernel's event has a time stamp of two machine words in front, whatever this C library thinks.
   struct Raw { long t[2]; uint16_t type, code; int32_t value; } e[16];
   InputLogic lg;
+  TouchLogic tl(max_x, max_y, device::kWidth, device::kHeight);
   std::vector<pollfd> p;
   for (int f : fds) p.push_back({f, POLLIN, 0});
   while (!stop_) {
-    poll(p.data(), p.size(), lg.busy() ? 30 : 500);
+    poll(p.data(), p.size(), lg.busy() || tl.busy() ? 30 : 500);
     for (auto& q : p) {
       ssize_t n;
       while ((q.revents & POLLIN) && (n = read(q.fd, e, sizeof e)) > 0)
-        for (int i = 0; i < n / (int)sizeof e[0]; i++) lg.raw(e[i].type, e[i].code, e[i].value, mono_ms());
+        for (int i = 0; i < n / (int)sizeof e[0]; i++) {
+          if (q.fd == touch) tl.raw(e[i].type, e[i].code, e[i].value, mono_ms());
+          else lg.raw(e[i].type, e[i].code, e[i].value, mono_ms());
+        }
+      if (q.revents & (POLLERR | POLLHUP | POLLNVAL)) q.fd = -1;
     }
     lg.tick(mono_ms());
-    for (auto& ev : lg.out) fn_(ev);
-    lg.out.clear();
+    tl.tick(mono_ms());
+    for (auto* o : {&lg.out, &tl.out}) {
+      for (auto& ev : *o) fn_(ev);
+      o->clear();
+    }
   }
   for (int f : fds) close(f);
 }
 
-// ---- Board ----
-static const char* kBl = "/sys/class/backlight/mxc_lcdc_bl.0/";
-static void put(const std::string& path, long long v) {
-  int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
-  if (fd < 0) return;
-  std::string s = std::to_string(v) + "\n";
-  if (write(fd, s.data(), s.size()) < 0) logf("board: cannot write %s", path.c_str());
-  close(fd);
-}
-Board::Board() {
-  std::string cpu = read_file("/proc/cpuinfo");
-  size_t p = cpu.find("Revision");
-  if (p != std::string::npos) rev_ = (int)strtol(cpu.c_str() + cpu.find(':', p) + 1, nullptr, 16) & 0xFFFF;
-  for (const char* d : {"/sys/bus/i2c/devices/1-0010/", "/sys/devices/platform/i2c-adapter:i2c-1/1-0010/"})
-    if (access((std::string(d) + "charger_state").c_str(), R_OK) == 0) { msp_ = d; break; }
-  // The panel's light grows with the logarithm of these values; steps of 10 % look even. Boards from
-  // revision 3 have a second, darker range for the night.
-  table_.push_back({0, 0});
-  for (int range = rev_ >= 3 || !rev_ ? 1 : 0; range >= 0; range--)
-    for (int v = range ? 1 : rev_ >= 3 || !rev_ ? 33 : 1, at = v; v <= 256; v++)
-      if (v == at || (v - at) * 10 >= at) { table_.push_back({range, v}); at = v; }
-}
-void Board::backlight(int level) {
-  if (level < 0) level = 0;
-  if (level > 100) level = 100;
-  size_t i = level ? 1 + (level - 1) * (table_.size() - 2) / 99 : 0;
-  if ((int)i == last_) return;
-  last_ = (int)i;
-  put(std::string(kBl) + "brightness", table_[i].second);
-  put(std::string(kBl) + "bl_power", table_[i].first);
-}
-long Board::num(const char* n, long def) {
-  if (msp_.empty()) return def;
-  std::string s = trim(read_file(msp_ + n, 64));
-  return s.empty() ? def : strtol(s.c_str(), nullptr, 10);
-}
-int Board::room_light() {
-  long v = num("ambient", -1);
-  if (v < 0) return -1;
-  long dark = rev_ >= 7 ? 5000 : 90000;  // sensor from LiteOn or Toshiba; both count up in the dark
-  return v >= dark ? 0 : (int)((dark - v) * 100 / dark);
-}
-Battery Board::battery() {
-  Battery b;
-  long s = num("charger_state", -1);
-  if (s < 0 || s == 1) return b;
-  b.present = true;
-  b.on_battery = (s & 3) == 3;
-  b.charging = s & 8;
-  long c = num("battery_charge", 0), cap = num("battery_capacity", 0);
-  if (cap > 0) b.percent = (int)std::min(100L, std::max(0L, c * 100 / cap));
-  if (s == 2) b.percent = 100;
-  b.low = b.on_battery && ((s & 32) || (b.percent >= 0 && b.percent < 10));
-  return b;
-}
-void Board::set_wake_alarm(time_t t) {
-  if (!msp_.empty()) put(msp_ + "alarm_time", t ? (long long)t : 4294967295ll);
-}
 void Board::set_clock(int64_t ms) {
   timespec ts{(time_t)(ms / 1000), (long)(ms % 1000) * 1000000};
   if (clock_settime(CLOCK_REALTIME, &ts)) { logf("clock: cannot set"); return; }

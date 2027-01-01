@@ -1,45 +1,26 @@
 #include "audio.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
-#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
 
-namespace {
-constexpr int kPeriod = 512, kBuffer = 4096;   // 93 ms at 44.1 kHz
-constexpr size_t kRing = 48000 * 2 * 2;        // two seconds of decoded audio; the compressed buffer is larger
-constexpr double kHeadroom = 9;                // dB of volume done before the loudspeaker limiter
-constexpr int kIdleMs = 20000;                 // amplifier off after this much silence
-}  // namespace
+#include "device.h"
 
-// Same law as the original: 0.5 dB per step in the upper three quarters, faster below.
-double volume_db(int v) {
-  if (v <= 0) return -120;
-  if (v >= 100) return 0;
-  return v >= 25 ? -(100 - v) * 37.0 / 75 : -37 - (25 - v) * 37.0 / 24;
-}
-int volume_from_db(double db) {
-  if (db <= -75) return 0;
-  int best = 1;
-  for (int v = 1; v <= 100; v++) if (fabs(volume_db(v) - db) < fabs(volume_db(best) - db)) best = v;
-  return best;
-}
+namespace {
+constexpr int kPeriod = Sink::kPeriod;
+constexpr size_t kRing = device::kMaxRate * 2 * 2;  // two seconds of decoded audio; the compressed buffer is larger
+constexpr int kIdleMs = device::kIdleMs;
+}  // namespace
 
 void Audio::start() {
   ring_.resize(kRing);
   tmp_.resize(kPeriod * 2);
-  if (cfg_.wav.empty()) {
-    if (!mix_.open(cfg_.ctl.c_str())) logf("audio: no mixer");
-    hp_ = mix_.get("Headphone Switch") > 0;
-    linein_ = mix_.get("Line In Switch") > 0;
-    mix_.set_enum("Endpoint", "Off");
-    mix_.set("PCM Playback Volume", 127);
-  }
+  sink_->on_change = [this] { if (on_jack) on_jack(); };
+  sink_->start();
   th_ = std::thread([this] { run(); });
-  if (cfg_.wav.empty()) jacks_ = std::thread([this] { watch_jacks(); });
+  jacks_ = std::thread([this] { sink_->watch(stop_); });
 }
 void Audio::stop() {
   if (stop_.exchange(true)) return;
@@ -47,12 +28,6 @@ void Audio::stop() {
   room_.notify_all();
   if (th_.joinable()) th_.join();
   if (jacks_.joinable()) jacks_.join();
-}
-void Audio::restore(const AudioConfig& c) {
-  Mixer m;
-  if (!m.open(c.ctl.c_str())) return;
-  for (const char* n : {"Line DAC Playback Volume", "HP DAC Playback Volume", "PCM Playback Volume"}) m.set(n, 127);
-  m.set_enum("Endpoint", m.get("Headphone Switch") > 0 ? "Headphone" : "Speaker");
 }
 
 uint32_t Audio::begin(int rate, bool gapless, int prebuffer_ms) {
@@ -143,102 +118,26 @@ int Audio::queued_ms() {
   return (int)(fill_ / 2 * 1000 / rate_);
 }
 
-// The volume is split. The codec attenuates after its converter, which lowers the converter's noise together
-// with the music, so it gets everything except the last 9 dB on the loudspeaker: those stay in front of the
-// limiter, which therefore only ever works when the knob is near the top.
-void Audio::apply_volume(bool force) {
-  int v = mute_ ? 0 : (int)volume_;
-  double db = volume_db(v), digital = 0;
-  double track = track_db_ / 100.0;
-  if (!out_hp_) digital = std::max(db, -kHeadroom);
-  int steps = std::min(100, (int)lrint((digital - db) * 2));  // the codec's scale is linear down to -50 dB
-  if (v == 0) steps = ana_ < 0 ? 100 : ana_;
-  else digital = db + steps / 2.0;
-  int32_t g = v == 0 ? 0 : dsp::db_to_q28(std::min(18.0, digital + track));
-  if (force) gain_.jump(g);
-  else gain_.set(g);
-  if (steps != ana_ || force) {
-    ana_ = steps;
-    if (cfg_.wav.empty()) mix_.set(out_hp_ ? "HP DAC Playback Volume" : "Line DAC Playback Volume", 127 - steps);
-  }
-}
-
 bool Audio::open_out(int rate) {
   close_out();
-  out_hp_ = hp_;
-  if (!cfg_.wav.empty()) {
-    wav_ = fopen(cfg_.wav.c_str(), "wb");
-    if (!wav_) return false;
-  } else {
-    if (cfg_.bits == 24 && !out_.open(cfg_.pcm.c_str(), false, rate, 24, kPeriod, kBuffer)) {
-      logf("audio: falling back to 16 bit with dither");
-      cfg_.bits = 16;
-    }
-    if (!out_.is_open() && !out_.open(cfg_.pcm.c_str(), false, rate, 16, kPeriod, kBuffer)) return false;
-  }
+  if (!sink_->open(rate)) return false;
   out_rate_ = rate;
-  spk_.init(rate);
-  hp_lim_.init(rate, 2);
-  apply_volume(true);
-  if (cfg_.wav.empty()) mix_.set_enum("Endpoint", out_hp_ ? "Headphone" : "Speaker");
   return true;
 }
 void Audio::close_out() {
   if (!out_rate_) return;
-  if (cfg_.wav.empty()) mix_.set_enum("Endpoint", "Off");
-  out_.close();
-  if (wav_) fclose(wav_);
-  wav_ = nullptr;
+  sink_->close();
   out_rate_ = 0;
   delay_ = 0;
-  level_ = 0;
 }
-
 void Audio::emit(int32_t* lr, int frames) {
-  if (out_hp_ != hp_) {
-    // The tweeter must never see bass. Plugging in: switch the outputs first, then the processing.
-    // Pulling out: change the processing, wait until the codec has played the old samples, then switch.
-    // Either way the new output gets its level before it is switched on.
-    bool real = cfg_.wav.empty();
-    out_hp_ = hp_;
-    if (out_hp_) {
-      hp_lim_.reset();
-      apply_volume(true);
-      if (real) mix_.set_enum("Endpoint", "Headphone");
-    } else {
-      spk_.reset();
-      if (real) {
-        std::vector<int32_t> zero(kPeriod * 2, 0);
-        for (int left = out_.delay() + kPeriod; left > 0; left -= kPeriod) out_.write(zero.data(), kPeriod);
-        out_.drop();  // whatever is left is silence
-      }
-      apply_volume(true);
-      if (real) mix_.set_enum("Endpoint", "Speaker");
-    }
-  }
-  apply_volume(false);
-  gain_.run(lr, frames, 2);
-  if (out_hp_) hp_lim_.run(lr, frames);
-  else spk_.run(lr, frames);
-  int32_t pk = 0;
-  for (int i = 0; i < frames * 2; i += 3) pk = std::max(pk, lr[i] < 0 ? -lr[i] : lr[i]);
-  level_ = std::min(32767, pk >> (dsp::kFsBits - 15));
-  if (cfg_.bits == 24) dsp::to_s24(lr, lr, frames * 2);
-  else to16_.run(lr, (int16_t*)lr, frames * 2);
-  if (wav_) {
-    fwrite(lr, cfg_.bits == 24 ? 8 : 4, frames, wav_);
-    // As fast as a converter would take it
-    static double due = 0;
-    due = std::max(due, (double)mono_ms() - 100) + frames * 1000.0 / out_rate_;
-    sleep_ms(std::max(0, (int)(due - mono_ms())));
-  } else if (out_.write(lr, frames) < 0) {
+  if (!sink_->play(lr, frames)) {
     logf("audio: output lost, reopening");
     close_out();
     sleep_ms(200);
     return;
   }
-  xruns_ = out_.xruns;
-  delay_ = wav_ ? 0 : out_.delay();
+  delay_ = sink_->delay();
 }
 
 void Audio::run() {
@@ -250,7 +149,7 @@ void Audio::run() {
   while (!stop_) {
     if (flush_) {
       flush_ = false;
-      if (out_rate_) { out_.drop(); spk_.reset(); hp_lim_.reset(); gain_.jump(0); }
+      if (out_rate_) sink_->drop();
       delay_ = 0;
     }
     bool have = fill_ && !paused_ && !hold_;
@@ -266,7 +165,7 @@ void Audio::run() {
     }
     idle_since = mono_ms();
     int rate = rate_;
-    if (out_rate_ != rate) {
+    if (out_rate_ != rate || sink_->stale()) {
       l.unlock();
       bool ok = open_out(rate);
       if (!ok) sleep_ms(1000);
@@ -306,19 +205,4 @@ void Audio::run() {
   }
   l.unlock();
   close_out();
-}
-
-void Audio::watch_jacks() {
-  int fd = mix_.event_fd();
-  while (!stop_) {
-    pollfd p{fd, POLLIN, 0};
-    int r = fd >= 0 ? poll(&p, 1, 500) : (sleep_ms(500), 0);
-    if (r > 0) while (!mix_.next_event().empty()) {}
-    // Also read on every timeout, so that a lost event cannot leave the wrong output on.
-    bool hp = mix_.get("Headphone Switch") > 0, li = mix_.get("Line In Switch") > 0;
-    bool changed = hp != hp_ || li != linein_;
-    hp_ = hp;
-    linein_ = li;
-    if (changed && on_jack) on_jack();
-  }
 }

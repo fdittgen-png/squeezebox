@@ -281,7 +281,12 @@ bool NetStream::http(const std::string& url, int depth) {
   o.timeout_ms = 15000;
   o.headers.push_back("Icy-MetaData: 1");
   if (got_ > 0) o.headers.push_back(strf("Range: bytes=%lld-", (long long)got_));
-  if (!h.open(url, o)) { fail(h.error); return h.status != 401 && h.status != 403 && h.status != 404 && h.status != 410 && h.status != 416; }
+  if (!h.open(url, o)) {
+    fail(h.error);
+    // A station that was playing may answer "not found" for a while, until its studio is connected again.
+    bool no = h.status == 401 || h.status == 403 || h.status == 404 || h.status == 410 || h.status == 416;
+    return !no || (in_ && live_);
+  }
   std::string type = lower(h.header("content-type")), path = lower(h.url.substr(0, h.url.find('?')));
   bool list = type.find("mpegurl") != std::string::npos || type.find("scpls") != std::string::npos || type.find("xspf") != std::string::npos ||
               type.find("ms-asf") != std::string::npos || type.find("asx") != std::string::npos ||
@@ -434,4 +439,15 @@ bool NetStream::hls(const std::string& first_url, const std::string& body) {
     pl = parse_hls(url, text);
   }
   return false;
+}
+
+std::string stream_error(const std::string& e) {
+  auto is = [&](std::initializer_list<const char*> l) { return std::any_of(l.begin(), l.end(), [&](const char* x) { return e == x; }); };
+  if (e == "No network") return e;
+  if (e == "Protected stream") return "This station can only be heard in its own app";
+  if (is({"Not found", "Server not found", "Server error 410"})) return "The station is no longer at this address";
+  if (is({"Not a radio stream", "Empty playlist", "Playlist loop", "Invalid address", "Unsupported address", "No sound in this stream", "Too many redirects"})) return "There is no radio station at this address";
+  if (starts_with(e, "Server error 4")) return "The station does not let this device in";
+  if (is({"Connection lost", "Stream stopped", "Cannot resume"})) return "The station has stopped sending";
+  return "The station does not answer";
 }

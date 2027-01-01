@@ -4,6 +4,9 @@
 
 #include "app.h"
 #include "process.h"
+#if SB_TOUCH
+#include "sink_touch.h"
+#endif
 
 using List = std::shared_ptr<ListScreen>;
 static List list(const std::string& t) { return std::make_shared<ListScreen>(t); }
@@ -22,16 +25,21 @@ static std::string hhmm(int m) { return strf("%d:%02d", m / 60, m % 60); }
 // ---- Home ----
 List App::home_menu() {
   auto s = list("Home");
-  if (mode_ != Mode::None) {
+  s->tiles = device::kTouch;
+  if (mode_ != Mode::None && !device::kTouch) {  // the Touch shows a small player below its tiles
     NowPlaying n = now();
     Row r = row(n.playing ? Icon::Play : Icon::Pause, "Now playing", [this] { show_now(); });
     r.sub = n.title;
     s->rows.push_back(r);
   }
   s->rows.push_back(row(Icon::Radio, "Radio", [this] { open_radio(); }));
-  if (!lms_ip_.empty()) s->rows.push_back(row(Icon::Music, lms_name_.empty() ? "Music server" : lms_name_, [this] { open_page(lms_name_.empty() ? "Music server" : lms_name_, {}); }));
-  if (blu_ && !blu_->players().empty()) s->rows.push_back(row(Icon::Bluos, "BluOS", [this] { open_blu(); }));
-  if (audio_.line_in()) { Row r = row(Icon::LineIn, "Line in", [this] { line_in(); }); r.arrow = false; s->rows.push_back(r); }
+  if (server_.known()) s->rows.push_back(row(Icon::Music, server_.label(), [this] { open_page(server_.label(), {}); }));
+#if SB_TOUCH
+  home_tiles(s->rows);
+#endif
+  if (!blu_players().empty()) s->rows.push_back(row(Icon::Bluos, "BluOS", [this] { open_blu(); }));
+  if (audio_.line_in()) { Row r = row(Icon::LineIn, "Line in", [this] { linein_.start(); }); r.arrow = false; s->rows.push_back(r); }
+  if (!online_) s->rows.push_back(row(Icon::Wifi, device::kTouch ? "No network" : "Connect to the network", [this] { open_wifi(); }));
   s->rows.push_back(row(Icon::Alarm, "Alarm", [this] { open_alarms(); }));
   s->rows.push_back(row(Icon::Gear, "Settings", [this] { open_settings(); }));
   s->select(0);
@@ -47,6 +55,7 @@ Row App::station_row(const Station& st) {
   r.image = st.logo;
   r.ok = [this, st] { play_station(st); };
   r.add = [this, st] { add_favorite(st); };
+  if (device::kTouch) r.add_text = "Add to or remove from favourites";
   return r;
 }
 void App::open_radio() {
@@ -90,7 +99,7 @@ void App::open_stations(const std::string& title, std::function<std::vector<Stat
 }
 void App::open_local(const std::string& title, const std::string& key) {
   auto s = list(title);
-  s->empty = "Play a station and press + to keep it here";
+  s->empty = device::kTouch ? "Play a station and touch the star to keep it here" : "Play a station and press + to keep it here";
   for (auto& x : stations(key)) s->rows.push_back(station_row(x));
   if (key == "favs")
     for (size_t i = 0; i < s->rows.size(); i++) {
@@ -125,7 +134,7 @@ void App::open_genres() {
   push(s);
 }
 void App::open_countries(bool pick, std::function<void(const Country&)> f) {
-  auto s = list(pick ? "Where is the Radio?" : "Countries");
+  auto s = list(pick ? strf("Where is the %s?", device::kShort) : std::string("Countries"));
   s->stay = pick;
   std::string cc = st_.get("country", pick ? "DE" : "");
   int at = 0;
@@ -144,8 +153,8 @@ void App::open_page(const std::string& title, std::vector<std::string> cmd) {
   auto s = list(title);
   s->loading = true;
   std::weak_ptr<ListScreen> w = s;
-  std::string ip = lms_ip_, id = mac();
-  int port = lms_port_;
+  std::string ip = server_.ip, id = mac();
+  int port = server_.port;
   s->retry = [=, this] {
     async([=, this]() -> std::function<void()> {
       Lms l(ip, port, id);
@@ -165,7 +174,7 @@ void App::open_page(const std::string& title, std::vector<std::string> cmd) {
   push(s);
 }
 void App::fill_page(const List& s, const std::shared_ptr<SlimPage>& p) {
-  Lms l(lms_ip_, lms_port_, "");
+  Lms l(server_.ip, server_.port, "");
   for (size_t i = 0; i < p->items.size(); i++) {
     const SlimItem& it = p->items[i];
     Row r;
@@ -180,14 +189,15 @@ void App::fill_page(const List& s, const std::shared_ptr<SlimPage>& p) {
     if (it.playable) {
       r.play = [this, p, i] { use_item(p, i, "play"); };
       r.add = [this, p, i] { use_item(p, i, "add"); };
+      if (device::kTouch) r.add_text = "Add to the queue";
     }
     s->rows.push_back(r);
   }
   int next = p->start + 100;
   if (!p->cmd.empty() && p->total > next) {
     std::weak_ptr<ListScreen> w = s;
-    std::string ip = lms_ip_, id = mac();
-    int port = lms_port_;
+    std::string ip = server_.ip, id = mac();
+    int port = server_.port;
     s->more = [=, this] {
       async([=, this]() -> std::function<void()> {
         auto q = std::make_shared<SlimPage>(Lms(ip, port, id).page(p->cmd, next));
@@ -213,15 +223,15 @@ void App::use_item(const std::shared_ptr<SlimPage>& p, size_t i, const std::stri
   // Menus answer with a list; everything else is an order to the server.
   bool menu = verb == "go" && it.check < 0 && !it.raw["actions"]["do"] && it.raw["nextWindow"].s().empty();
   if (menu) { open_page(it.text, cmd); return; }
-  if (verb == "play") { server_block_ = 0; if (mode_ != Mode::Server) take(Mode::Server); else show_now(); }
+  if (verb == "play") { server_.take(); show_now(); }
   else if (verb == "add") toast("Added to the queue", Icon::Check);
-  server_cmd(cmd);
+  server_.cmd(cmd);
 }
 
 // ---- BluOS ----
 void App::open_blu() {
   auto s = list("BluOS");
-  for (auto& p : blu_->players()) {
+  for (auto& p : blu_players()) {
     Row r = row(Icon::Speaker, p.name, [this, p] { open_blu_player(p); });
     r.sub = p.model;
     s->rows.push_back(r);
@@ -230,28 +240,26 @@ void App::open_blu() {
   push(s);
 }
 void App::open_blu_player(const BluPlayer& p) {
-  blu_player_ = p;
   auto s = list(p.name);
-  s->rows.push_back(row(Icon::Play, "Control this player", [this, p] { blu_player_ = p; take(Mode::Blu); follow_blu(); show_now(); }));
-  s->rows.push_back(row(Icon::Star, "Presets", [this] { open_blu_list("Presets", [](BluClient& c) { return c.presets(); }); }));
-  s->rows.push_back(row(Icon::Music, "Music services", [this] { open_blu_list("Music services", [](BluClient& c) { return c.browse(""); }); }));
+  s->rows.push_back(row(Icon::Play, "Control this player", [this, p] { blu_.control(p); }));
+  s->rows.push_back(row(Icon::Star, "Presets", [this, p] { open_blu_list(p, "Presets", [](BluClient& c) { return c.presets(); }); }));
+  s->rows.push_back(row(Icon::Music, "Music services", [this, p] { open_blu_list(p, "Music services", [](BluClient& c) { return c.browse(""); }); }));
   push(s);
 }
-void App::open_blu_list(const std::string& title, std::function<BluPage(BluClient&)> load) {
+void App::open_blu_list(const BluPlayer& p, const std::string& title, std::function<BluPage(BluClient&)> load) {
   auto s = list(title);
   s->loading = true;
   std::weak_ptr<ListScreen> w = s;
-  BluPlayer p = blu_player_;
   s->retry = [this, w, load, p] {
     async([this, w, load, p]() -> std::function<void()> {
       BluClient c(p.ip, p.port);
       BluPage g = load(c);
-      return [this, w, g] {
+      return [this, w, g, p] {
         auto s = w.lock();
         if (!s) return;
         s->loading = false;
         s->error = g.error;
-        fill_blu(s, g);
+        fill_blu(s, p, g);
         s->select(0);
         dirty_ = true;
       };
@@ -260,16 +268,15 @@ void App::open_blu_list(const std::string& title, std::function<BluPage(BluClien
   s->retry();
   push(s);
 }
-void App::fill_blu(const List& s, const BluPage& g) {
-  BluPlayer p = blu_player_;
+void App::fill_blu(const List& s, const BluPlayer& p, const BluPage& g) {
   BluClient c(p.ip, p.port);
   if (!g.search.empty() && s->rows.empty())
-    s->rows.push_back(row(Icon::Search, "Search", [this, g] {
-      push(std::make_shared<TextScreen>("Search", false, "", [this, g](std::string t) {
+    s->rows.push_back(row(Icon::Search, "Search", [this, p, g] {
+      push(std::make_shared<TextScreen>("Search", false, "", [this, p, g](std::string t) {
         t = trim(t);
         if (t.empty()) return;
         stack_.pop_back();
-        open_blu_list(t, [g, t](BluClient& c) { return c.browse(g.search, t); });
+        open_blu_list(p, t, [g, t](BluClient& c) { return c.browse(g.search, t); });
       }));
     }));
   for (auto& it : g.items) {
@@ -280,11 +287,9 @@ void App::fill_blu(const List& s, const BluPage& g) {
     r.image = c.image_url(it.image);
     r.icon = it.browse.empty() ? Icon::Music : Icon::Folder;
     r.arrow = !it.browse.empty();
-    auto order = [this, p](const std::string& path) {
-      return [this, p, path] { blu_player_ = p; if (mode_ != Mode::Blu) { take(Mode::Blu); follow_blu(); } blu_cmd(path); show_now(); };
-    };
+    auto order = [this, p, it](const std::string& path) { return [this, p, path, it] { blu_.order(p, path, it.text); }; };
     if (!it.play.empty()) r.play = order(it.play);
-    if (!it.browse.empty()) { std::string key = it.browse; r.ok = [this, it, key] { open_blu_list(it.text, [key](BluClient& c) { return c.browse(key); }); }; }
+    if (!it.browse.empty()) { std::string key = it.browse; r.ok = [this, p, it, key] { open_blu_list(p, it.text, [key](BluClient& c) { return c.browse(key); }); }; }
     else if (!it.play.empty()) r.ok = r.play;
     else if (!it.action.empty()) r.ok = order(it.action);
     s->rows.push_back(r);
@@ -295,7 +300,7 @@ void App::fill_blu(const List& s, const BluPage& g) {
     s->more = [this, w, p, key] {
       async([this, w, p, key]() -> std::function<void()> {
         BluPage n = BluClient(p.ip, p.port).browse(key);
-        return [this, w, n] { if (auto s = w.lock()) { fill_blu(s, n); dirty_ = true; } };
+        return [this, w, p, n] { if (auto s = w.lock()) { fill_blu(s, p, n); dirty_ = true; } };
       });
     };
   }
@@ -305,25 +310,27 @@ void App::fill_blu(const List& s, const BluPage& g) {
 void App::open_now_menu() {
   auto s = list(now().title);
   if (mode_ == Mode::Radio) {
-    auto v = stations("favs");
-    bool fav = std::any_of(v.begin(), v.end(), [&](const Station& x) { return x.url == station_.url; });
-    Row r = row(fav ? Icon::StarFull : Icon::Star, fav ? "Remove from favourites" : "Add to favourites", [this] { add_favorite(station_); back(); });
+    bool fav = is_favorite(radio_.station);
+    Row r = row(fav ? Icon::StarFull : Icon::Star, fav ? "Remove from favourites" : "Add to favourites", [this] { add_favorite(radio_.station); back(); });
     r.arrow = false;
     s->rows.push_back(r);
   }
-  if (mode_ == Mode::Radio || (mode_ == Mode::Server && !lms_url_.empty())) s->rows.push_back(row(Icon::Plus, "Save on a preset button", [this] { open_presets(); }));
+  std::string what;
+  if (source() && !source()->bookmark(what).empty()) s->rows.push_back(row(Icon::Plus, device::kTouch ? "Save on a remote control button" : "Save on a preset button", [this] { open_presets(); }));
+#if SB_TOUCH
+  if (mode_ == Mode::Local) s->rows.push_back(row(Icon::Queue, "Queue", [this] { open_queue(); }, strf("%d", (int)local_.player.queue().size())));
+#endif
   if (mode_ == Mode::Server) s->rows.push_back(row(Icon::Music, "Queue", [this] { open_page("Queue", {"status", "menu:menu", "useContextMenu:1"}); }));
-  if (mode_ == Mode::Blu) s->rows.push_back(row(Icon::Speaker, "Choose music", [this] { open_blu_player(blu_player_); }));
-  s->rows.push_back(row(Icon::Moon, "Sleep timer", [this] { open_sleep(); }, sleep_at_ ? strf("%d min", (int)((sleep_at_ - mono_ms()) / 60000) + 1) : ""));
+  if (mode_ == Mode::Blu) s->rows.push_back(row(Icon::Speaker, "Choose music", [this] { open_blu_player(blu_.player); }));
+  s->rows.push_back(row(Icon::Moon, "Sleep timer", [this] { open_sleep(); }, sleep_.on() ? strf("%d min", sleep_.minutes_left(mono_ms())) : ""));
   s->select(0);
   push(s);
 }
 void App::open_presets() {
   auto s = list("Save on button");
   for (int i = 1; i <= 6; i++) {
-    std::string p = st_.get("preset" + std::to_string(i)), n = "free";
-    if (starts_with(p, "radio|")) n = Station::load(p.substr(6)).name;
-    else if (starts_with(p, "server|")) n = url_decode(split(p, '|')[1]);
+    std::string n = preset_name(i);
+    if (n.empty()) n = "free";
     Row r = row(Icon::Count, strf("%d   ", i) + n, [this, i] { save_preset(i); show_now(); });
     r.arrow = false;
     s->rows.push_back(r);
@@ -344,29 +351,29 @@ void App::choose(const std::string& title, const std::vector<std::string>& opts,
 }
 void App::open_sleep() {
   static const int m[] = {0, 15, 30, 45, 60, 90};
-  choose("Sleep timer", {"Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "1½ hours"}, sleep_at_ ? -1 : 0, [this](int i) { set_sleep(m[i]); show_now(); });
+  choose("Sleep timer", {"Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "1½ hours"}, sleep_.on() ? -1 : 0, [this](int i) { set_sleep(m[i]); show_now(); });
 }
 
 // ---- Alarms ----
 static const char* kRepeat[] = {"Every day", "Monday to Friday", "Weekend", "Once"};
 void App::open_alarms() {
   auto s = list("Alarm");
-  for (size_t i = 0; i < alarms_.size(); i++) {
-    Row r = row(Icon::Alarm, hhmm(alarms_[i].minutes), [this, i] { open_alarm((int)i); });
-    r.sub = kRepeat[alarms_[i].repeat & 3];
-    r.value = alarms_[i].on ? "On" : "Off";
+  for (size_t i = 0; i < clock_.list.size(); i++) {
+    Row r = row(Icon::Alarm, hhmm(clock_.list[i].minutes), [this, i] { open_alarm((int)i); });
+    r.sub = kRepeat[clock_.list[i].repeat & 3];
+    r.value = clock_.list[i].on ? "On" : "Off";
     s->rows.push_back(r);
   }
   s->rows.push_back(row(Icon::Plus, "New alarm", [this] {
     push(std::make_shared<TimeScreen>("New alarm", 7 * 60, [this](int m) {
       AlarmEntry a;
       a.minutes = m;
-      alarms_.push_back(a);
+      clock_.list.push_back(a);
       save_alarms();
       stack_.pop_back();
       stack_.pop_back();
       open_alarms();
-      open_alarm((int)alarms_.size() - 1);
+      open_alarm((int)clock_.list.size() - 1);
       toast("Alarm on: " + hhmm(m), Icon::Alarm);
     }));
   }));
@@ -376,7 +383,7 @@ void App::open_alarms() {
 void App::open_alarm(int i) {
   // Every change is saved at once and the page is drawn again.
   auto change = [this, i](std::function<void(AlarmEntry&)> f) {
-    f(alarms_[i]);
+    f(clock_.list[i]);
     save_alarms();
     auto l = dynamic_cast<ListScreen*>(top());
     int at = l ? l->sel : 0;
@@ -386,7 +393,7 @@ void App::open_alarm(int i) {
     open_alarm(i);
     if (auto n = dynamic_cast<ListScreen*>(top())) n->select(at);
   };
-  AlarmEntry a = alarms_[i];
+  AlarmEntry a = clock_.list[i];
   auto s = list("Alarm " + hhmm(a.minutes));
   Row on;
   on.icon = Icon::Alarm; on.text = "Alarm"; on.check = a.on;
@@ -400,11 +407,11 @@ void App::open_alarm(int i) {
   }, kRepeat[a.repeat & 3]));
   std::vector<std::string> names = {"Last station"};
   std::vector<int> id = {0};
+  if (device::kTouch) { names.push_back("Beep from the built-in speaker"); id.push_back(-1); }
   for (int p = 1; p <= 6; p++) {
-    std::string v = st_.get("preset" + std::to_string(p));
-    if (starts_with(v, "radio|")) names.push_back(Station::load(v.substr(6)).name);
-    else if (starts_with(v, "server|")) names.push_back(url_decode(split(v, '|')[1]));
-    else continue;
+    std::string n = preset_name(p);
+    if (n.empty() || starts_with(st_.get("preset" + std::to_string(p)), "blu|")) continue;  // it has to ring here
+    names.push_back(n);
     id.push_back(p);
   }
   int cur = 0;
@@ -420,7 +427,7 @@ void App::open_alarm(int i) {
     choose("Alarm volume", {"Very quiet", "Quiet", "Medium", "Loud", "Very loud"}, c, [this, change](int k) { st_.seti("alarm_volume", v[k]); change([](AlarmEntry&) {}); });
   }, vol < 30 ? "Very quiet" : vol < 40 ? "Quiet" : vol < 55 ? "Medium" : vol < 70 ? "Loud" : "Very loud"));
   Row del = row(Icon::Delete, "Delete this alarm", [this, i] {
-    alarms_.erase(alarms_.begin() + i);
+    clock_.list.erase(clock_.list.begin() + i);
     save_alarms();
     stack_.pop_back();
     stack_.pop_back();
@@ -437,6 +444,9 @@ void App::open_settings() {
   auto s = list("Settings");
   std::string net = cfg_.hardware ? wifi_.current() : "";
   s->rows.push_back(row(Icon::Wifi, "Network", [this] { open_wifi(); }, net.empty() ? (online_ ? "Cable" : "Not connected") : net));
+#if SB_TOUCH
+  s->rows.push_back(row(Icon::Speaker, "Sound", [this] { open_sound(); }, usb_output(audio_.sink())));
+#endif
   s->rows.push_back(row(Icon::Flame, "Brightness", [this] { open_brightness(); }));
   std::string cc = st_.get("country"), cn;
   for (auto& c : countries()) if (cc == c.code) cn = c.name;
@@ -444,28 +454,27 @@ void App::open_settings() {
     open_countries(true, [this](const Country& c) { st_.set("country", c.code); set_zone(c.tz); back(); std::string code = c.code; if (code == "US" || code == "CA" || code == "AU" || code == "BR") open_zone(code); });
   }, cn));
   s->rows.push_back(row(Icon::Tag, "Name", [this] {
-    push(std::make_shared<TextScreen>("Name of this Radio", true, name(), [this](std::string t) {
+    push(std::make_shared<TextScreen>(strf("Name of this %s", device::kShort), true, name(), [this](std::string t) {
       t = trim(t);
       if (t.empty()) return;
       st_.set("name", t);
-      if (slim_) slim_->set_name(t);
+      server_.rename(t);
       // AirPlay and BluOS announce the name when they start.
-      if (air_ && st_.geti("airplay", 1)) async([this, t]() -> std::function<void()> { air_->stop(); air_->start(t); return nullptr; });
+      if (st_.geti("airplay", 1)) air_.enable(true);
       back();
       back();
       open_settings();
       toast("The new name is " + t, Icon::Check);
     }));
   }, name()));
-  s->rows.push_back(row(Icon::Music, "Music server", [this] { open_servers(); }, lms_ip_.empty() ? "" : lms_name_));
-  if (air_ && air_->available()) {
+  s->rows.push_back(row(Icon::Music, "Music server", [this] { open_servers(); }, server_.known() ? server_.label() : ""));
+  if (air_.available()) {
     Row r;
     r.icon = Icon::AirPlay; r.text = "AirPlay"; r.check = st_.geti("airplay", 1);
     r.ok = [this] {
       int on = !st_.geti("airplay", 1);
       st_.seti("airplay", on);
-      std::string n = name();
-      async([this, on, n]() -> std::function<void()> { if (on) air_->start(n); else air_->stop(); return nullptr; });
+      air_.enable(on);
       if (auto l = dynamic_cast<ListScreen*>(top())) l->rows[l->sel].check = on;
     };
     s->rows.push_back(r);
@@ -500,9 +509,9 @@ void App::open_servers() {
         r.ok = [this, key, f] { st_.set("server", key); f(); back(); };
         s->rows.push_back(r);
       };
-      add("Automatic", "auto", [this] { find_at_ = 0; if (lms_ip_.empty()) toast("Looking for a server", Icon::Search); });
-      for (auto& x : v) add(x.name, x.ip + " " + std::to_string(x.port) + " " + x.name, [this, x] { lms_name_ = x.name; connect_server(x.ip, x.port); });
-      add("None", "off", [this] { if (mode_ == Mode::Server) take(Mode::None); lms_name_.clear(); connect_server("", 9000); });
+      add("Automatic", "auto", [this] { server_.look_now(); if (!server_.known()) toast("Looking for a server", Icon::Search); });
+      for (auto& x : v) add(x.name, x.ip + " " + std::to_string(x.port) + " " + x.name, [this, x] { server_.connect(x.ip, x.port, x.name); });
+      add("None", "off", [this] { if (mode_ == Mode::Server) take(Mode::None); server_.forget(); });
       s->select(0);
       dirty_ = true;
     };
@@ -517,7 +526,7 @@ void App::open_about() {
   info("MAC", mac());
   if (board_.revision()) info("Hardware", strf("Revision %d", board_.revision()));
   Row o = row(Icon::Back, "Original software", [this] {
-    push(std::make_shared<NoteScreen>("Original software", "The software from Logitech runs until the Radio is restarted. Then this one is back.", Icon::Info, [this] { quit(10); }, "Press: start   Back: cancel"));
+    push(std::make_shared<NoteScreen>("Original software", strf("The software from Logitech runs until the %s is restarted. Then this one is back.", device::kShort), Icon::Info, [this] { quit(10); }, "Start"));
   });
   s->rows.push_back(o);
   Row r = row(Icon::Bolt, "Restart", [this] {
@@ -533,7 +542,7 @@ void App::set_zone(const std::string& tz) {
   st_.set("tz", tz);
   setenv("TZ", tz.c_str(), 1);
   tzset();
-  last_minute_ = time(nullptr) / 60;  // do not take the jump for an alarm that is due
+  clock_.clock_set(time(nullptr));  // do not take the jump for an alarm that is due
   dirty_ = true;
 }
 void App::open_zone(const std::string& cc) {
@@ -572,11 +581,11 @@ void App::open_wifi(std::function<void()> after) {
       std::string err = f();
       return [this, err, done, w] {
         auto n = w.lock();
-        if (!n || top() != n.get()) return;
+        if (!n || stack_.back() != n) return;
         stack_.pop_back();
         last_input_ = mono_ms();
         if (err.empty()) done();
-        else push(std::make_shared<NoteScreen>("Network", err, Icon::Wifi, nullptr, "Press: back"));
+        else push(std::make_shared<NoteScreen>("Network", err, Icon::Wifi, nullptr, "Back"));
       };
     });
   };
@@ -593,7 +602,7 @@ void App::open_wifi(std::function<void()> after) {
         s->rows.clear();
         for (auto& n : v) {
           Row r = row(Icon::Wifi, n.ssid, [this, n, attempt] {
-            if (n.wpa3_only) { toast("This network allows only WPA3, which the Radio's Wi-Fi chip cannot do", Icon::Lock); return; }
+            if (n.wpa3_only) { toast(strf("This network allows only WPA3, which the %s's Wi-Fi chip cannot do", device::kShort), Icon::Lock); return; }
             if (!n.secure || n.known) { attempt(n.ssid, [this, n] { return wifi_.join(n, ""); }); return; }
             push(std::make_shared<TextScreen>("Password for " + n.ssid, true, "", [this, n, attempt](std::string pw) {
               if (!n.wep && pw.size() < 8) { toast("The password has at least 8 characters", Icon::Lock); return; }
@@ -629,12 +638,10 @@ void App::first_run() {
       st_.set("country", code);
       st_.flush();
       home();
-      toast("Ready. Turn the big knob and press it to choose.", Icon::Check);
+      toast(device::kReady, Icon::Check);
     };
     auto net = [this, finish] {
-      bool up = false;
-      for (auto& i : interfaces()) up |= i.ip != "127.0.0.1" && i.addr >> 16 != 0xA9FE;
-      if (up || !cfg_.hardware) finish(); else open_wifi(finish);
+      if (network() || !cfg_.hardware) finish(); else open_wifi(finish);
     };
     if (code == "US" || code == "CA" || code == "AU" || code == "BR") {
       open_zone(code);

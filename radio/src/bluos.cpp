@@ -7,6 +7,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "device.h"
+
 // ---- LSDP: BluOS discovery by UDP broadcast on port 11430 ----
 namespace lsdp {
 static const std::string kHeader("\x06LSDP\x01", 6);
@@ -225,7 +227,7 @@ void Bluos::discover() {
         lsdp::Announce n;
         for (auto& h : split(i.mac, ':')) n.id += (char)strtol(h.c_str(), nullptr, 16);
         n.ip = i.ip;
-        n.rec.push_back({1, {{"name", self_.name}, {"port", "11000"}, {"model", "Radio"}, {"version", "4.0.0"}}});
+        n.rec.push_back({1, {{"name", self_.name}, {"port", "11000"}, {"model", device::kShort}, {"version", "4.0.0"}}});
         tx(lsdp::make_announce(n));
       }
       if (ask) tx(lsdp::make_query({1}));
@@ -335,9 +337,9 @@ std::string Bluos::status_xml(const BluStatus& s, const std::string& etag) {
 std::string Bluos::sync_xml(const BluStatus& s, const std::string& etag) {
   auto i = interfaces();
   std::string ip = i.empty() ? "127.0.0.1" : i[0].ip;
-  return strf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<SyncStatus volume=\"%d\" modelName=\"Radio\" model=\"Radio\" name=\"%s\" etag=\"%s\" "
+  return strf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<SyncStatus volume=\"%d\" modelName=\"%s\" model=\"%s\" name=\"%s\" etag=\"%s\" "
               "schemaVersion=\"34\" initialized=\"true\" id=\"%s:11000\" syncStat=\"1\" mac=\"%s\" class=\"streamer\" brand=\"Squeezebox\"/>",
-              s.volume, Xml::esc(self_.name).c_str(), etag.c_str(), ip.c_str(), self_.mac.c_str());
+              s.volume, device::kShort, device::kShort, Xml::esc(self_.name).c_str(), etag.c_str(), ip.c_str(), self_.mac.c_str());
 }
 std::string Bluos::handle(const std::string&, const std::string& target) {
   size_t qm = target.find('?');

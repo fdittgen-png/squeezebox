@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// payload/ID holds the programs for each device. build.sh fills it.
+// payload/ID holds the programs for each device, payload/common what all of them need. build.sh fills them.
 //
 //go:embed all:payload
 var payload embed.FS
@@ -33,6 +33,9 @@ type Image struct {
 // collect lists the files behind one table entry, which may be a directory.
 func collect(d *Device, f File) (map[string][]byte, error) {
 	base := "payload/" + d.ID + "/"
+	if _, err := fs.Stat(payload, base+strings.TrimSuffix(f.From, "/")); err != nil {
+		base = "payload/common/"
+	}
 	if !strings.HasSuffix(f.From, "/") {
 		b, err := payload.ReadFile(base + f.From)
 		return map[string][]byte{f.To: b}, err

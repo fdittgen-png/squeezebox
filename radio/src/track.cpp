@@ -27,7 +27,7 @@ void Track::run() {
     if (!b.frames() || b.rate < 4000 || b.rate > 400000) continue;
     if (b.rate != rate) {
       rate = b.rate;
-      int want = dsp::output_rate_for(rate);
+      int want = a_.rate_for(rate);
       rs.init(rate, want);
       if (want != out_rate) {
         if (stop_) break;

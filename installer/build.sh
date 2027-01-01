@@ -1,18 +1,25 @@
 #!/bin/sh
-# Builds the setup program. The programs for the device must have been built before (radio/build-device.sh).
+# Builds the setup program. The programs for the device must have been built before (radio/build-device.sh and
+# radio/build-device.sh touch).
 #   installer/build.sh            for Windows: out/SqueezeboxSetup.exe
 #   installer/build.sh linux      for this computer: out/squeezebox-setup
 set -eu
 cd "$(dirname "$0")"
 R=../radio
-p=payload/baby
-rm -rf $p; mkdir -p $p/fonts out
-cp $R/out/sbradio $R/out/shairport-sync $R/image/files/usr/sbin/sbradio-run $R/tools/trial-start.sh $p/
-cp $R/image/files/etc/init.d/squeezeplay $p/init-squeezeplay
-cp $R/assets/fonts/*.ttf $R/assets/fonts/*.txt $p/fonts/ 2>/dev/null || cp $R/assets/fonts/* $p/fonts/
-cp $R/third_party/certifi/certifi/cacert.pem $p/ca-bundle.crt
+rm -rf payload; mkdir -p payload/common/fonts out
+cp $R/tools/trial-start.sh payload/common/
+cp $R/image/files/usr/sbin/sbradio-run payload/common/run
+cp $R/assets/fonts/* payload/common/fonts/
+cp $R/third_party/certifi/certifi/cacert.pem payload/common/ca-bundle.crt
 v=$(sed -n 's/^#define SBRADIO_VERSION "\(.*\)"/\1/p' $R/src/app.h)
-echo "sbradio $v $(sha256sum $R/out/sbradio | cut -c1-12)" > $p/version
+payload() { # ID PROGRAM DIRECTORY
+  mkdir -p payload/$1
+  cp $3/$2 $3/shairport-sync payload/$1/
+  sed "s/@NAME@/$2/" $R/image/files/etc/init.d/squeezeplay > payload/$1/init-squeezeplay
+  echo "$2 $v $(sha256sum $3/$2 | cut -c1-12)" > payload/$1/version
+}
+payload baby sbradio $R/out
+payload fab4 sbtouch $R/out/touch
 export CGO_ENABLED=0
 if [ "${1:-windows}" = windows ]; then
   # Icon, and the description that Windows shows for the program
