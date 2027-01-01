@@ -1,5 +1,20 @@
 # Squeezebox Touch Custom Firmware
 
+## Download
+
+**[Download the setup app for Windows](https://github.com/fdittgen-png/squeezebox/raw/downloads/SqueezeboxSetup.exe)** (SqueezeboxSetup.exe, 18 MB)
+
+It tries, installs and removes new software on a **Squeezebox Radio** or a **Squeezebox Touch**.
+**This software has only run on a PC and in emulators so far, not on a real device.** Start with the trial, which installs nothing.
+
+1. Start the app. Windows warns about an unknown publisher, because the app is not signed: choose *More info*, then *Run anyway*.
+2. On the device, once: Settings, Advanced, Remote Login, tick *Enable SSH*.
+3. In the app, choose *Start the trial*.
+
+[Version, checksum, instructions, licences and sources](https://github.com/fdittgen-png/squeezebox/tree/downloads#readme)
+
+## About this project
+
 Custom firmware project for the Logitech Squeezebox Touch, extending the community firmware with modern streaming service integration and multi-protocol support.
 
 > **Squeezebox Radio:** the firmware for the Radio is a separate program in [`radio/`](radio/README.md). The rest of this repository is about the Touch.

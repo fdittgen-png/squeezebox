@@ -9,11 +9,8 @@ from __future__ import annotations
 
 import shlex
 import subprocess
-from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
-
-from tools.device.connector import DeviceConfig
-
+from dataclasses import dataclass
+from typing import List, Tuple
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -165,7 +162,8 @@ class DeviceProvisioner:
             f"cp /etc/fstab {shlex.quote(backup_dir)}/fstab.bak 2>/dev/null || true",
             f"cp /etc/hostname {shlex.quote(backup_dir)}/hostname.bak 2>/dev/null || true",
             f"cp /etc/hosts {shlex.quote(backup_dir)}/hosts.bak 2>/dev/null || true",
-            f"cp /etc/logrotate.conf {shlex.quote(backup_dir)}/logrotate.conf.bak 2>/dev/null || true",
+            f"cp /etc/logrotate.conf {shlex.quote(backup_dir)}/logrotate.conf.bak"
+            " 2>/dev/null || true",
         ]
         combined = " && ".join(commands)
         stdout, stderr, rc = self._exec(combined)
@@ -271,7 +269,8 @@ class DeviceProvisioner:
         """Set timezone symlink and configure NTP."""
         step = ProvisionStep(
             name="setup_timezone",
-            description=f"Set timezone to {self.config.timezone} and NTP to {self.config.ntp_server}",
+            description=f"Set timezone to {self.config.timezone}"
+            f" and NTP to {self.config.ntp_server}",
         )
         safe_tz = shlex.quote(self.config.timezone)
         safe_ntp = shlex.quote(self.config.ntp_server)
@@ -437,7 +436,8 @@ class DeviceProvisioner:
             "# Setup hostname",
             f"echo {safe_hostname} > /etc/hostname",
             f"hostname {safe_hostname}",
-            f'grep -q {safe_hostname} /etc/hosts || printf "127.0.0.1\\t{cfg.hostname}\\n" >> /etc/hosts',
+            f'grep -q {safe_hostname} /etc/hosts'
+            f' || printf "127.0.0.1\\t{cfg.hostname}\\n" >> /etc/hosts',
             f'echo "[OK] Hostname set to {cfg.hostname}"',
             "",
         ]
@@ -458,7 +458,8 @@ class DeviceProvisioner:
             lines += [
                 "# Setup swap",
                 "if [ -d /mnt/sd ]; then",
-                f"    dd if=/dev/zero of=/mnt/sd/swapfile bs=1M count={cfg.swap_size_mb} 2>/dev/null",
+                "    dd if=/dev/zero of=/mnt/sd/swapfile bs=1M"
+                f" count={cfg.swap_size_mb} 2>/dev/null",
                 "    chmod 0600 /mnt/sd/swapfile",
                 "    mkswap /mnt/sd/swapfile",
                 "    swapon /mnt/sd/swapfile",
