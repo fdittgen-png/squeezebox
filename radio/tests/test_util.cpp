@@ -1,5 +1,9 @@
 #include <unistd.h>
 
+#include <algorithm>
+#include <cmath>
+
+#include "../src/gfx.h"
 #include "../src/lang.h"
 #include "../src/util.h"
 #include "test.h"
@@ -20,8 +24,61 @@ static void language() {
   }
   CHECK(n > 200);
 }
+static double luminance(Color c) {
+  auto f = [](int v) { double s = v / 255.0; return s <= 0.03928 ? s / 12.92 : pow((s + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+}
+static double contrast(Color a, Color b) {
+  double x = luminance(a), y = luminance(b);
+  return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+}
+static void colour_themes() {
+  const auto& all = themes();
+  CHECK_EQ(all.size(), (size_t)4);
+  const char* codes[] = {"black", "light", "blue", "green"};
+  const char* names[] = {"Black", "Light", "Blue", "Green"};
+  for (size_t i = 0; i < std::min<size_t>(all.size(), 4); i++) {
+    CHECK_EQ(std::string(all[i].code), std::string(codes[i]));
+    CHECK_EQ(std::string(all[i].name), std::string(names[i]));
+  }
+  // Black is the colours the Radio always had
+  const Theme& k = all[0];
+  CHECK_EQ(k.bg.rgb888(), 0x000000u);
+  CHECK_EQ(k.panel.rgb888(), 0x1A1B1Eu);
+  CHECK_EQ(k.line.rgb888(), 0x303237u);
+  CHECK_EQ(k.text.rgb888(), 0xFFFFFFu);
+  CHECK_EQ(k.dim.rgb888(), 0xA5AAB2u);
+  CHECK_EQ(k.faint.rgb888(), 0x696E76u);
+  CHECK_EQ(k.accent.rgb888(), 0xFFB020u);
+  CHECK_EQ(k.on_accent.rgb888(), 0x140E00u);
+  CHECK_EQ(k.on_accent_dim.rgb888(), 0x463004u);
+  CHECK_EQ(k.bad.rgb888(), 0xFF5C50u);
+  CHECK_EQ(k.good.rgb888(), 0x5AD282u);
+  // The others are readable, by the WCAG contrast ratio
+  for (size_t i = 1; i < all.size(); i++) {
+    const Theme& t = all[i];
+    CHECK(contrast(t.text, t.bg) >= 7 && contrast(t.text, t.panel) >= 7);
+    CHECK(contrast(t.dim, t.bg) >= 4.5 && contrast(t.dim, t.panel) >= 4.5);
+    CHECK(contrast(t.faint, t.bg) >= 3);
+    CHECK(contrast(t.accent, t.bg) >= 3 && contrast(t.bad, t.bg) >= 3 && contrast(t.good, t.bg) >= 3);
+    CHECK(contrast(t.on_accent, t.accent) >= 4.5 && contrast(t.on_accent_dim, t.accent) >= 4.5);
+  }
+  // theme:: follows the chosen one; an unknown code is black
+  theme::use("blue");
+  CHECK_EQ(theme::bg.rgb888(), all[2].bg.rgb888());
+  CHECK_EQ(theme::on_accent_dim.rgb888(), all[2].on_accent_dim.rgb888());
+  theme::use("light");
+  CHECK_EQ(theme::text.rgb888(), all[1].text.rgb888());
+  theme::use("nope");
+  CHECK_EQ(theme::bg.rgb888(), 0u);
+  set_language("fr");
+  CHECK_EQ(std::string(tr("Theme")), std::string("Thème"));
+  CHECK_EQ(std::string(tr("Blue")), std::string("Bleu"));
+  set_language("xx");
+}
 void test_util() {
   language();
+  colour_themes();
   Json j = Json::parse("{\"a\":[1,2.5,\"x\\u00e9\\ud83d\\ude00\"],\"b\":{\"c\":true},\"n\":\"42\"}");
   CHECK_EQ(j["a"][2].s(), std::string("xé😀"));
   CHECK_EQ(j["n"].i(), (int64_t)42);

@@ -181,6 +181,7 @@ class App {
   Source* source() const { return sources_[(int)mode_]; }
   void resume();
   void wake();
+  void apply_theme();  // the chosen colours, or black while off
   void switch_off();
   void set_sleep(int minutes);
   void add_favorite(const Station& s);

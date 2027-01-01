@@ -5,6 +5,7 @@
 
 #include "../src/app.h"
 #if !SB_TOUCH
+#include "../src/clock_radio.h"
 #endif
 #include "server.h"
 #include "test.h"
@@ -467,8 +468,230 @@ void large_pictures() {
   CHECK(i.w == 120 && i.h == 120 && i.rgba[0] == 255);
   CHECK(!Image::decode(bmp(most + 4, most), 120));
 }
+#if !SB_TOUCH
+// The clock faces: six, each its own picture of the same time, each with what the clock shows.
+ClockInfo at(int h, int mi, bool alarm) {
+  ClockInfo i;
+  i.now.tm_year = 126; i.now.tm_mon = 8; i.now.tm_mday = 30; i.now.tm_wday = 3; i.now.tm_hour = h; i.now.tm_min = mi;
+  i.time = strf("%d:%02d", h, mi);
+  if (alarm) { i.alarm = "7:05"; i.alarm_minute = 425; }
+  return i;
+}
+void faces_draw() {
+  Canvas c;
+  CHECK(c.load_fonts(TEST_DATA "/../../assets/fonts"));
+  const char* codes[] = {"digital", "analog", "big", "rings", "day", "duo"};
+  const char* names[] = {"Digital", "Analog", "Big digits", "Rings", "24 hours", "Clock and calendar"};
+  auto& faces = clock_faces();
+  CHECK_EQ((int)faces.size(), 6);
+  for (size_t k = 0; k < faces.size() && k < 6; k++) {
+    CHECK_EQ(std::string(faces[k].code), std::string(codes[k]));
+    CHECK_EQ(std::string(faces[k].name), std::string(names[k]));
+  }
+  auto paint = [&](const char* face, const ClockInfo& i) {
+    c.no_clip(); c.clear(theme::bg); draw_clock(c, face, i);
+    return std::vector<Pixel>(c.pixels(), c.pixels() + Canvas::W * Canvas::H);
+  };
+  ClockInfo plain = at(12, 58, false), alarm = at(12, 58, true);
+  std::vector<Pixel> first[6];
+  for (int k = 0; k < 6; k++) {
+    const char* f = codes[k];
+    first[k] = paint(f, plain);
+    CHECK(first[k] != paint(f, alarm));  // the alarm shows
+    CHECK(first[k] != paint(f, at(7, 5, false)));  // the time shows
+    // Nothing is drawn outside the clip rectangle
+    c.no_clip(); c.clear(theme::bg); c.set_clip(0, 0, 160, 120); draw_clock(c, f, alarm); c.no_clip();
+    bool outside = false;
+    for (int y = 0; y < Canvas::H; y++)
+      for (int x = 0; x < Canvas::W; x++)
+        if ((x >= 160 || y >= 120) && c.pixels()[y * Canvas::W + x] != to_pixel(theme::bg)) outside = true;
+    CHECK(!outside);
+    // Snoozed, low battery and the longest texts: still a picture
+    ClockInfo worst = at(12, 58, true);
+    worst.snoozed = worst.battery_low = true;
+    CHECK(paint(f, worst) != first[k]);
+  }
+  for (int k = 0; k < 6; k++)
+    for (int j = 0; j < k; j++) CHECK(first[k] != first[j]);
+  CHECK(paint("unknown", plain) == first[0]);  // digital is the one for any other code
+  // The hour stands in the middle, whatever its digits: the same space left and right of what is drawn
+  struct { const char* face; int x, y0, y1; } hour[] = {{"digital", 0, 55, 140}, {"rings", 93, 103, 138}, {"day", 93, 86, 121}};
+  for (auto& f : hour)
+    for (int h : {1, 7, 11, 20, 23}) {
+      paint(f.face, at(h, 11, false));
+      int l = Canvas::W, r = 0;
+      for (int y = f.y0; y < f.y1; y++)
+        for (int x = f.x; x < Canvas::W - f.x; x++)
+          if (from_pixel(c.pixels()[y * Canvas::W + x]).b > 128) { l = std::min(l, x); r = std::max(r, x + 1); }
+      CHECK(r > l && std::abs(l + r - Canvas::W) <= 2);
+    }
+  // The alarm's mark on the 24 hour dial is only there with its minute; the calendar follows the date
+  ClockInfo day = alarm;
+  day.alarm_minute = -1;
+  CHECK(paint("day", day) != paint("day", alarm));
+  ClockInfo feb = plain;
+  feb.now.tm_mon = 1; feb.now.tm_mday = 1;
+  ClockInfo feb2 = feb;
+  feb2.now.tm_year = 128;
+  CHECK(paint("duo", feb) != paint("duo", feb2));
+  // French: the names and the calendar are translated
+  set_language("fr");
+  CHECK_EQ(std::string(tr("Analog")), std::string("Aiguilles"));
+  CHECK_EQ(std::string(tr("Clock and calendar")), std::string("Horloge et calendrier"));
+  CHECK(paint("duo", plain) != first[5]);
+  set_language("en");
+}
+void clock_knob() {
+  TestServer t([](const std::string&, const std::string&) { return live(); });
+  Bench b(Bench::Set{{"last", station(t, "Abend")}});
+  App& a = *b.a;
+  auto face = [&] { return a.store().get("clock_face", "digital"); };
+  auto turn = [&](int d) { a.input({Event::Turn, Key::None, d}); };
+  // Switched off: the knob goes from face to face, and nothing starts
+  b.click(Key::Power);
+  CHECK(!a.power() && b.on_now());
+  turn(1);
+  CHECK_EQ(face(), std::string("analog"));
+  a.render();
+  CHECK(a.canvas().pixels()[210 * Canvas::W + 24] == to_pixel(theme::bg));  // no message over the face, it would lie here
+  turn(4);  // one face per turn, however far it goes
+  CHECK_EQ(face(), std::string("big"));
+  turn(-1); turn(-1); turn(-1);
+  CHECK_EQ(face(), std::string("duo"));  // wraps round
+  turn(1);
+  CHECK_EQ(face(), std::string("digital"));
+  CHECK(!a.power() && a.mode() == Mode::None && b.on_now());
+  // Switched on with nothing chosen: the same
+  b.click(Key::Power);
+  b.click(Key::NowPlaying);
+  CHECK(a.power() && a.mode() == Mode::None && b.on_now());
+  turn(-1);
+  CHECK_EQ(face(), std::string("duo"));
+  // Playing: the knob does what it did, the face stays
+  b.click(Key::Play);
+  CHECK(b.until([&] { return b.playing(); }, 5000));
+  turn(1);
+  CHECK_EQ(face(), std::string("duo"));
+}
+// Every font changes the time and nothing else, and stays within the screen
+void clock_fonts_draw() {
+  Canvas c;
+  CHECK(c.load_fonts(TEST_DATA "/../../assets/fonts"));
+  auto paint = [&](const char* face, const char* time, const char* font) {
+    ClockInfo i = at(12, 58, true);
+    i.time = time;
+    i.font = font;
+    c.no_clip(); c.clear(theme::bg); draw_clock(c, face, i);
+    return std::vector<Pixel>(c.pixels(), c.pixels() + Canvas::W * Canvas::H);
+  };
+  auto& fonts = clock_fonts();
+  CHECK_EQ((int)fonts.size(), 7);
+  for (const char* face : {"digital", "big", "rings", "day"}) {
+    auto inter = paint(face, "20:08", "inter");
+    CHECK(inter == paint(face, "20:08", ""));
+    CHECK(inter == paint(face, "20:08", "nothing"));
+    for (size_t k = 1; k < fonts.size(); k++) {
+      CHECK(c.clock_font(fonts[k].file));  // the file is there
+      auto p = paint(face, "20:08", fonts[k].code);
+      CHECK(p != inter);
+      CHECK(p != paint(face, "20:09", fonts[k].code));
+      for (int y = 0; y < Canvas::H; y++) CHECK(p[y * Canvas::W] == to_pixel(theme::bg) && p[y * Canvas::W + Canvas::W - 1] == to_pixel(theme::bg));
+    }
+    CHECK(inter == paint(face, "20:08", "inter"));  // and back
+  }
+  for (const char* face : {"analog", "duo"}) CHECK(paint(face, "20:08", "inter") == paint(face, "20:08", "orbitron"));
+}
+void clock_settings() {
+  Bench b(Bench::Set{{"clock_face", "analog"}});
+  App& a = *b.a;
+  auto list = [&] { return dynamic_cast<ListScreen*>(a.top()); };
+  auto find = [&](const std::string& text) {
+    int r = -1;
+    if (list()) for (size_t i = 0; i < list()->rows.size(); i++) if (list()->rows[i].text == text) r = (int)i;
+    return r;
+  };
+  auto press = [&](int k) { auto ok = list()->rows[k].ok; ok(); };  // a copy, as in ListScreen: the list may go away
+  a.home();
+  CHECK(find("Settings") >= 0);
+  press(find("Settings"));
+  CHECK_EQ((int)list()->rows.size(), 5);  // fits without scrolling
+  press(find("Standby"));
+  int k = find("Clock face");
+  CHECK(k >= 0);
+  CHECK_EQ(list()->rows[k].value, std::string("Analog"));
+  CHECK_EQ(list()->rows[k + 1].text, std::string("Font"));
+  auto turn = [&](int d) { a.input({Event::Turn, Key::None, d}); };
+  // The clock itself is shown. Nothing is kept before the press.
+  press(k);
+  CHECK(!list());
+  turn(-1);
+  turn(-3);  // one step for each event, and around the end
+  b.click(Key::Back);
+  CHECK_EQ(a.store().get("clock_face"), std::string("analog"));
+  press(find("Clock face"));
+  turn(-1);
+  b.click(Key::Ok);
+  CHECK_EQ(a.store().get("clock_face"), std::string("digital"));
+  CHECK(list() && list()->title == "Standby");
+  CHECK_EQ(list()->rows[find("Clock face")].value, std::string("Digital"));
+  b.click(Key::Back);
+  CHECK(list() && list()->title == "Settings");  // no old page below
+  press(find("Standby"));
+  // A font needs a face with digits
+  a.store().set("clock_face", "duo");
+  press(find("Font"));
+  turn(1);
+  b.click(Key::Ok);
+  CHECK_EQ(a.store().get("clock_font"), std::string("oswald"));
+  CHECK_EQ(a.store().get("clock_face"), std::string("digital"));
+}
+#endif
 }  // namespace
+// The colour theme: chosen in Settings, black while switched off, back when on.
+static void colour_theme() {
+  const Theme& blue = themes()[2];
+  Bench b(Bench::Set{{"theme", "blue"}});
+  App& a = *b.a;
+  CHECK_EQ(theme::bg.rgb888(), blue.bg.rgb888());
+  b.click(Key::Power);
+  CHECK(!a.power());
+  CHECK_EQ(theme::bg.rgb888(), 0u);  // the clock stands next to a bed
+  b.click(Key::Power);
+  CHECK(a.power());
+  CHECK_EQ(theme::bg.rgb888(), blue.bg.rgb888());
+#if !SB_TOUCH
+  // Settings: "Theme" comes right after "Brightness", and choosing one takes effect at once
+  auto pick = [&](const std::string& text) {
+    auto l = dynamic_cast<ListScreen*>(a.top());
+    size_t i = 0;
+    while (l && i < l->rows.size() && l->rows[i].text != text) i++;
+    CHECK(l && i < l->rows.size());
+    if (!l || i == l->rows.size()) return;
+    l->select((int)i);
+    b.click(Key::Ok);
+  };
+  pick("Settings");
+  pick("Display");
+  auto s = dynamic_cast<ListScreen*>(a.top());
+  CHECK(s && s->rows.size() > 2);
+  if (s) {
+    size_t n = 0;
+    while (n < s->rows.size() && s->rows[n].text != "Brightness") n++;
+    CHECK(n + 1 < s->rows.size() && s->rows[n + 1].text == "Theme");
+    if (n + 1 < s->rows.size()) CHECK_EQ(s->rows[n + 1].value, std::string("Blue"));
+  }
+  pick("Theme");
+  pick("Green");
+  CHECK_EQ(a.store().get("theme"), std::string("green"));
+  CHECK_EQ(theme::bg.rgb888(), themes()[3].bg.rgb888());
+  s = dynamic_cast<ListScreen*>(a.top());
+  CHECK(s && s->title == "Display");
+  if (s) for (auto& r : s->rows) if (r.text == "Theme") CHECK_EQ(r.value, std::string("Green"));
+#endif
+  theme::use("black");
+}
 void test_app() {
+  colour_theme();
   pictures_give_way();
   picture_again();
   large_pictures();
@@ -490,4 +713,10 @@ void test_app() {
 #endif
   podcast_jump();
   server_position();
+#if !SB_TOUCH
+  faces_draw();
+  clock_knob();
+  clock_fonts_draw();
+  clock_settings();
+#endif
 }

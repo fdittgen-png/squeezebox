@@ -12,6 +12,9 @@
 #include <unistd.h>
 
 #include "process.h"
+#if !SB_TOUCH
+#include "clock_radio.h"
+#endif
 #if SB_TOUCH
 #include "sink_touch.h"
 #endif
@@ -51,6 +54,7 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
   setenv("TZ", st_.get("tz", "UTC0").c_str(), 1);
   tzset();
   set_language(st_.get("lang", "en"));
+  apply_theme();
   if (!cv_.load_fonts(cfg_.share + "/fonts")) logf("ui: fonts missing in %s", cfg_.share.c_str());
   last_input_ = mono_ms();
   clock_.load(st_.get("alarms"));
@@ -422,6 +426,18 @@ void App::input(const Event& e0) {
     else if (e.type == Event::Click) answer_ring(e.key != Key::Power && e.key != Key::Pause);
     return;
   }
+#if !SB_TOUCH
+  // The clock's knob: another face per turn, wrapping round. Only where the clock is what shows.
+  if (e.type == Event::Turn && e.delta && top() && top()->is_now() && (!power_ || mode_ == Mode::None)) {
+    const auto& faces = clock_faces();
+    size_t k = 0;
+    std::string cur = st_.get("clock_face", "digital");
+    for (size_t i = 0; i < faces.size(); i++) if (cur == faces[i].code) k = i;
+    k = (k + (e.delta > 0 ? 1 : faces.size() - 1)) % faces.size();
+    st_.set("clock_face", faces[k].code);
+    return;
+  }
+#endif
   // Held long enough: really off, also without battery. Power switches on again. The Touch has no button that
   // could do that.
   if (!device::kTouch && e.type == Event::Hold && e.key == Key::Power && cfg_.hardware) {
@@ -560,7 +576,9 @@ void App::set_mute(bool m) {
 void App::wake() {
   power_ = true;
   off_since_ = 0;
+  apply_theme();
 }
+void App::apply_theme() { theme::use(power_ ? st_.get("theme", "black") : "black"); }
 void App::set_power(bool on) {
   dirty_ = true;
   if (on) {
@@ -571,6 +589,7 @@ void App::set_power(bool on) {
     return;
   }
   power_ = false;
+  apply_theme();
   off_since_ = mono_ms();
   resume_ = source() && source()->resumes();
   sleep_.off();

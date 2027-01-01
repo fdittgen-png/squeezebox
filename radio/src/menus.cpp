@@ -4,6 +4,9 @@
 
 #include "app.h"
 #include "process.h"
+#if !SB_TOUCH
+#include "clock_radio.h"
+#endif
 #if SB_TOUCH
 #include "sink_touch.h"
 #endif
@@ -501,6 +504,39 @@ void App::open_alarm(int i) {
 }
 
 // ---- Settings ----
+#if !SB_TOUCH
+// The clock itself instead of a list of names: turn to see the next one, press to keep it, Back to leave it as it was.
+class ClockPick : public Screen {
+ public:
+  ClockPick(bool font, int at, std::function<void(int)> done) : font_(font), at_(at), done_(std::move(done)) {}
+  void draw(Canvas& c, App& a) override {
+    time_t t = time(nullptr);
+    ClockInfo i;
+    localtime_r(&t, &i.now);
+    i.time = hhmm(i.now.tm_hour * 60 + i.now.tm_min);
+    i.font = font_ ? clock_fonts()[at_].code : a.store().get("clock_font");
+    draw_clock(c, font_ ? digits_face(a.store()) : clock_faces()[at_].code, i);
+    for (int n = count(), k = 0; k < n; k++) c.circle(160 - (n - 1) * 7 + k * 14, 232, k == at_ ? 4 : 3, k == at_ ? theme::accent : theme::faint);
+  }
+  bool event(const Event& e, App&) override {
+    if (e.type == Event::Turn) { if (e.delta) at_ = (at_ + (e.delta > 0 ? 1 : count() - 1)) % count(); return true; }
+    if (e.type == Event::Click && (e.key == Key::Ok || e.key == Key::Right)) { auto f = done_; f(at_); return true; }
+    return false;
+  }
+  // A font is shown on the present face, or on the digital one when that has no digits.
+  static std::string digits_face(Store& st) {
+    std::string f = st.get("clock_face", "digital");
+    return f == "analog" || f == "duo" ? "digital" : f;
+  }
+
+ private:
+  int count() const { return (int)(font_ ? clock_fonts().size() : clock_faces().size()); }
+  bool font_;
+  int at_;
+  std::function<void(int)> done_;
+};
+#endif
+
 // The Radio groups the settings by what they are about. The Touch has room for all of them in one list.
 void App::open_settings(Settings g) {
   static const char* const kTitle[] = {"Settings", "Playback", "Standby", "Display", "System"};
@@ -527,6 +563,32 @@ void App::open_settings(Settings g) {
 #endif
 #if !SB_TOUCH
   if (g == Settings::Standby) {
+    int at = (int)s->rows.size();
+    std::string cur = st_.get("clock_face", "digital"), cn;
+    int k = 0, n = 0;
+    for (auto& f : clock_faces()) { if (cur == f.code) { k = n; cn = tr(f.name); } n++; }
+    s->rows.push_back(row(Icon::Picture, tr("Clock face"), [this, k, again, at] {
+      push(std::make_shared<ClockPick>(false, k, [this, again, at](int i) {
+        st_.set("clock_face", clock_faces()[i].code);
+        back();
+        back();
+        again(at);
+      }));
+    }, cn));
+    cur = st_.get("clock_font");
+    cn = tr(clock_fonts()[0].name);
+    k = n = 0;
+    for (auto& f : clock_fonts()) { if (cur == f.code) { k = n; cn = tr(f.name); } n++; }
+    at++;
+    s->rows.push_back(row(Icon::Tag, tr("Font"), [this, k, again, at] {
+      push(std::make_shared<ClockPick>(true, k, [this, again, at](int i) {
+        st_.set("clock_face", ClockPick::digits_face(st_));  // what was seen is what stays
+        st_.set("clock_font", clock_fonts()[i].code);
+        back();
+        back();
+        again(at);
+      }));
+    }, cn));
     s->rows.push_back(row(Icon::Moon, tr("Sleep timer"), [this] { open_sleep(); }, sleep_.on() ? strf("%d min", sleep_.minutes_left(mono_ms())) : tr("Off")));
     time_t next = next_alarm(time(nullptr));
     tm m{};
@@ -535,6 +597,22 @@ void App::open_settings(Settings g) {
   }
 #endif
   if (in(Settings::Display)) s->rows.push_back(row(Icon::Flame, tr("Brightness"), [this] { open_brightness(); }));
+  if (g == Settings::Display) {  // the Touch's own screens have no choice yet
+    int at = (int)s->rows.size();
+    std::string cur = st_.get("theme", "black"), cn = tr(themes()[0].name);
+    std::vector<std::string> names;
+    int ci = 0;
+    for (auto& t : themes()) { if (cur == t.code) { ci = (int)names.size(); cn = tr(t.name); } names.push_back(tr(t.name)); }
+    s->rows.push_back(row(Icon::Picture, tr("Theme"), [this, names, ci, again, at] {
+      choose(tr("Theme"), names, ci, [this, again, at](int i) {
+        st_.set("theme", themes()[i].code);
+        apply_theme();
+        home();
+        open_settings();
+        again(at);
+      });
+    }, cn));
+  }
   if (g == Settings::Display) {  // shortcut: the Touch's own screens are not translated yet, show this when they are
     int at = (int)s->rows.size();
     std::string lang = st_.get("lang", "en"), ln;

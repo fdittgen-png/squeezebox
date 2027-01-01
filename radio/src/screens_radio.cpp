@@ -3,6 +3,7 @@
 #include <ctime>
 
 #include "app.h"
+#include "clock_radio.h"
 
 static std::string clock_text(time_t t) {
   tm m;
@@ -108,20 +109,19 @@ class NowScreen : public Screen {
       c.text(0, 130, a.online() ? tr("Setting the clock") : tr("No network"), 20, theme::dim, false, 320, Align::Center);
       return;
     }
-    tm m;
-    localtime_r(&t, &m);
-    c.text(0, 136, clock_text(t), 104, theme::text, true, 320, Align::Center);
-    static const char* days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
-    static const char* months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
-    c.text(0, 174, strf(tr("%s, %d %s"), tr(days[m.tm_wday % 7]), m.tm_mday, tr(months[m.tm_mon % 12])), 19, theme::dim, false, 320, Align::Center);
+    ClockInfo i;
+    localtime_r(&t, &i.now);
+    i.time = clock_text(t);
     if (time_t nx = a.next_alarm(t)) {
-      std::string s = clock_text(nx);
-      int w = c.text_width(s, 16, true) + 24, x = 160 - w / 2;
-      c.icon(Icon::Alarm, x, 199, 17, theme::accent);
-      c.text(x + 24, 213, s, 16, theme::accent, true);
-      if (a.snoozed()) c.text(0, 234, tr("Power button: alarm off"), 14, theme::dim, false, 320, Align::Center);
+      tm m;
+      localtime_r(&nx, &m);
+      i.alarm = clock_text(nx);
+      i.alarm_minute = m.tm_hour * 60 + m.tm_min;
     }
-    if (a.battery_low()) c.icon(Icon::Battery, 290, 12, 18, theme::bad);
+    i.snoozed = a.snoozed();
+    i.battery_low = a.battery_low();
+    i.font = a.store().get("clock_font");
+    draw_clock(c, a.store().get("clock_face", "digital"), i);
   }
   bool moving_ = false;
   int64_t idle_ = 0;

@@ -67,22 +67,59 @@ Image Image::scale(const uint8_t* px, int w, int h, int max_w, int max_h) {
   return out;
 }
 
+namespace theme {
+Color bg{0, 0, 0}, panel{26, 27, 30}, line{48, 50, 55}, text{255, 255, 255}, dim{165, 170, 178}, faint{105, 110, 118},
+    accent{255, 176, 32}, on_accent{20, 14, 0}, on_accent_dim{70, 48, 4}, bad{255, 92, 80}, good{90, 210, 130};
+void use(const std::string& code) {
+  const auto& all = themes();
+  const Theme* t = &all[0];
+  for (auto& x : all) if (code == x.code) t = &x;
+  bg = t->bg; panel = t->panel; line = t->line; text = t->text; dim = t->dim; faint = t->faint;
+  accent = t->accent; on_accent = t->on_accent; on_accent_dim = t->on_accent_dim; bad = t->bad; good = t->good;
+}
+}  // namespace theme
+
+const std::vector<Theme>& themes() {
+  static const std::vector<Theme> all = {
+      {"black", "Black", {0, 0, 0}, {26, 27, 30}, {48, 50, 55}, {255, 255, 255}, {165, 170, 178}, {105, 110, 118}, {255, 176, 32}, {20, 14, 0}, {70, 48, 4}, {255, 92, 80}, {90, 210, 130}},
+      {"light", "Light", {246, 246, 243}, {226, 228, 232}, {196, 199, 206}, {18, 20, 24}, {72, 78, 88}, {112, 118, 128}, {150, 78, 0}, {255, 255, 255}, {255, 244, 224}, {190, 40, 30}, {20, 120, 60}},
+      {"blue", "Blue", {8, 22, 46}, {18, 40, 76}, {40, 66, 108}, {240, 246, 255}, {160, 184, 214}, {110, 134, 164}, {110, 190, 255}, {6, 18, 38}, {22, 50, 86}, {255, 120, 100}, {120, 230, 160}},
+      {"green", "Green", {6, 30, 18}, {18, 52, 34}, {42, 76, 56}, {240, 255, 244}, {164, 200, 176}, {110, 140, 122}, {120, 226, 140}, {6, 30, 14}, {22, 64, 34}, {255, 120, 100}, {150, 240, 170}},
+  };
+  return all;
+}
+
 struct Canvas::Fonts {
   FT_Library lib = nullptr;
   FT_Face face[2]{}, fall[2]{};
-  int px[4]{};
+  FT_Face clock = nullptr;
+  std::string dir, clock_file;
+  int px[5]{};
   ~Fonts() { if (lib) FT_Done_FreeType(lib); }
 };
 Canvas::Canvas() : px_(W * H), f_(new Fonts) {}
 Canvas::~Canvas() {}
 bool Canvas::load_fonts(const std::string& dir) {
   if (FT_Init_FreeType(&f_->lib)) return false;
+  f_->dir = dir;
   bool ok = !FT_New_Face(f_->lib, (dir + "/Inter-Regular.ttf").c_str(), 0, &f_->face[0]) &&
             !FT_New_Face(f_->lib, (dir + "/Inter-SemiBold.ttf").c_str(), 0, &f_->face[1]);
   // Letters Inter does not have (Arabic, Hebrew, ...) come from the font of the original firmware.
   FT_New_Face(f_->lib, "/usr/share/jive/fonts/FreeSans.ttf", 0, &f_->fall[0]);
   FT_New_Face(f_->lib, "/usr/share/jive/fonts/FreeSansBold.ttf", 0, &f_->fall[1]);
   return ok;
+}
+bool Canvas::clock_font(const std::string& file) {
+  if (file == f_->clock_file) return f_->clock || file.empty();
+  if (f_->clock) FT_Done_Face(f_->clock);
+  f_->clock = nullptr;
+  f_->clock_file = file;
+  f_->px[4] = 0;
+  for (auto it = cache_.begin(); it != cache_.end();) {
+    if ((it->first & 3) == kClock) { cache_bytes_ -= it->second.a.size() + 100; it = cache_.erase(it); }
+    else ++it;
+  }
+  return file.empty() || !FT_New_Face(f_->lib, (f_->dir + "/" + file).c_str(), 0, &f_->clock);
 }
 void Canvas::set_clip(int x, int y, int w, int h) {
   cx0_ = std::max(0, x); cy0_ = std::max(0, y); cx1_ = std::min(W, x + w); cy1_ = std::min(H, y + h);
@@ -113,6 +150,51 @@ void Canvas::round_rect(int x, int y, int w, int h, int r, Color c, int al) {
       }
     }
 }
+// Coverage 0..255 of a shape's edge: d is the distance in sixteenths of a pixel, positive inside.
+static int cover(int64_t d) { return (int)std::clamp<int64_t>((d + 8) * 255 / 16, 0, 255); }
+static int64_t isqrt(int64_t v) {  // up to 1023 pixels
+  int64_t r = 0;
+  for (int64_t b = 1 << 13; b; b >>= 1) if ((r | b) * (r | b) <= v) r |= b;
+  return r;
+}
+void Canvas::stroke(int x0, int y0, int x1, int y1, int w, Color c, int al) {
+  int64_t dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy, half = w * 8;
+  int m = w / 2 + 2;
+  int xa = std::max(cx0_, (std::min(x0, x1) >> 4) - m), xb = std::min(cx1_, (std::max(x0, x1) >> 4) + m + 1);
+  int ya = std::max(cy0_, (std::min(y0, y1) >> 4) - m), yb = std::min(cy1_, (std::max(y0, y1) >> 4) + m + 1);
+  for (int y = ya; y < yb; y++)
+    for (int x = xa; x < xb; x++) {
+      int64_t px = x * 16 + 8 - x0, py = y * 16 + 8 - y0;
+      int64_t t = len2 ? std::clamp<int64_t>(px * dx + py * dy, 0, len2) : 0;  // where the nearest point is on the line
+      int64_t ex = px - (len2 ? dx * t / len2 : 0), ey = py - (len2 ? dy * t / len2 : 0);
+      int a = al * cover(half - isqrt(ex * ex + ey * ey)) / 255;
+      if (a > 0) blend(x, y, c, a);
+    }
+}
+void Canvas::arc(int cx, int cy, int r, int w, int a0, int a1, Color c, int al) {
+  if (a1 <= a0) return;
+  const double pi = 3.14159265358979323846;
+  int sweep = std::min(a1 - a0, 360);
+  // Sine and cosine of both ends, times 1024: the tangent of each end points into the section
+  int s0 = (int)std::lround(std::sin(a0 * pi / 180) * 1024), c0 = (int)std::lround(std::cos(a0 * pi / 180) * 1024);
+  int s1 = (int)std::lround(std::sin(a1 * pi / 180) * 1024), c1 = (int)std::lround(std::cos(a1 * pi / 180) * 1024);
+  int64_t ro = r * 16, ri = (r - w) * 16;
+  for (int y = std::max(cy0_, cy - r - 1); y < std::min(cy1_, cy + r + 2); y++)
+    for (int x = std::max(cx0_, cx - r - 1); x < std::min(cx1_, cx + r + 2); x++) {
+      int64_t dx = x * 16 + 8 - cx * 16, dy = y * 16 + 8 - cy * 16;
+      int64_t d2 = dx * dx + dy * dy;
+      if (d2 > (ro + 8) * (ro + 8) || (ri > 8 && d2 < (ri - 8) * (ri - 8))) continue;  // most of the square: no root needed
+      int64_t d = isqrt(d2);
+      int rad = std::min(cover(d - ri), cover(ro - d)), ang = 255;
+      if (!rad) continue;
+      if (sweep < 360) {  // inside a half-plane at each end; both at once for a short section, either for a long one
+        int f0 = (int)((dx * c0 + dy * s0) / 1024), f1 = (int)(-(dx * c1 + dy * s1) / 1024);
+        ang = sweep <= 180 ? std::min(cover(f0), cover(f1)) : std::max(cover(f0), cover(f1));
+      }
+      int a = al * rad / 255 * ang / 255;
+      if (a > 0) blend(x, y, c, a);
+    }
+}
 void Canvas::mask(const Glyph& g, int x, int y, Color c, int al) {
   for (int j = std::max(0, cy0_ - y); j < std::min(g.h, cy1_ - y); j++)
     for (int i = std::max(0, cx0_ - x); i < std::min(g.w, cx1_ - x); i++) {
@@ -128,15 +210,17 @@ static uint32_t next_cp(const std::string& s, size_t& i) {
   while (n-- && i < s.size()) v = v << 6 | ((unsigned char)s[i++] & 63);
   return v;
 }
-const Canvas::Glyph& Canvas::glyph(uint32_t cp, int px, bool bold) {
-  uint64_t key = (uint64_t)cp << 16 | (uint64_t)px << 1 | bold;
+const Canvas::Glyph& Canvas::glyph(uint32_t cp, int px, int bold) {
+  if (bold == kClock && !f_->clock) bold = 1;
+  uint64_t key = (uint64_t)cp << 16 | (uint64_t)px << 2 | bold;
   auto it = cache_.find(key);
   if (it != cache_.end()) return it->second;
   if (cache_bytes_ > 1500000) { cache_.clear(); cache_bytes_ = 0; }
   Glyph g;
   int fi = bold;
-  FT_Face f = f_->face[bold];
+  FT_Face f = bold == kClock ? f_->clock : f_->face[bold];
   FT_UInt gi = f ? FT_Get_Char_Index(f, cp) : 0;
+  if (bold == kClock) { fi = 4; if (!gi) { bold = 1; fi = 1; f = f_->face[1]; gi = FT_Get_Char_Index(f, cp); } }  // it has digits, not letters
   if (!gi && f_->fall[bold] && (gi = FT_Get_Char_Index(f_->fall[bold], cp))) { f = f_->fall[bold]; fi += 2; }
   if (f && (gi || cp > 32)) {
     if (f_->px[fi] != px) { FT_Set_Pixel_Sizes(f, 0, px); f_->px[fi] = px; }
@@ -150,12 +234,23 @@ const Canvas::Glyph& Canvas::glyph(uint32_t cp, int px, bool bold) {
   cache_bytes_ += g.a.size() + 100;
   return cache_[key] = std::move(g);
 }
-int Canvas::text_width(const std::string& s, int px, bool bold) {
+int Canvas::text_width(const std::string& s, int px, int bold) {
   int w = 0;
   for (size_t i = 0; i < s.size();) w += glyph(next_cp(s, i), px, bold).adv;
   return (w + 63) >> 6;
 }
-int Canvas::text(int x, int y, const std::string& in, int px, Color c, bool bold, int max_w, Align a, int al) {
+std::pair<int, int> Canvas::ink(const std::string& s, int px, int bold) {
+  int pen = 0, l = W * 16, r = 0;
+  for (size_t i = 0; i < s.size();) {
+    const Glyph& g = glyph(next_cp(s, i), px, bold);
+    int x = ((pen + 32) >> 6) + g.l;
+    auto edge = [&](int col) { int a = 0; for (int j = 0; j < g.h; j++) a = std::max<int>(a, g.a[(size_t)j * g.w + col]); return a / 16; };
+    if (g.w) { l = std::min(l, (x + 1) * 16 - edge(0)); r = std::max(r, (x + g.w - 1) * 16 + edge(g.w - 1)); }
+    pen += g.adv;
+  }
+  return {std::min(l, r), r};
+}
+int Canvas::text(int x, int y, const std::string& in, int px, Color c, int bold, int max_w, Align a, int al) {
   std::string s = in;
   int w = text_width(s, px, bold);
   if (max_w && w > max_w) {
@@ -353,6 +448,9 @@ bool Display::open(const char* dev) {
   constexpr size_t kPage = 240 * 320 * 2;
   second_ = f.smem_len == 256 * 1024 + kPage ? 256 * 1024 : kPage;
   flip_ = v.yres_virtual >= 640 && f.smem_len >= second_ + kPage;
+  // The console's blinking cursor blackens 8 x 8 pixels of the first page: seen on every theme but black.
+  int cur = ::open("/sys/class/graphics/fbcon/cursor_blink", O_WRONLY | O_CLOEXEC);
+  if (cur >= 0) { if (write(cur, "0", 1) != 1) logf("display: the console's cursor stays on"); close(cur); }
 #endif
   len_ = f.smem_len;
   mem_ = (uint8_t*)mmap(nullptr, len_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);

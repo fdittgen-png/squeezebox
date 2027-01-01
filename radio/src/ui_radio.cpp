@@ -47,7 +47,7 @@ void ListScreen::draw(Canvas& c, App& a) {
     bool on = top + i == sel;
     if (r.heading) { c.text(14, y + 28, r.text, 14, theme::accent, true, 290); continue; }
     if (on) c.round_rect(4, y + 1, 306, kRow - 2, 9, theme::accent);
-    Color fg = on ? theme::on_accent : theme::text, sub = on ? Color{70, 48, 4} : theme::dim;
+    Color fg = on ? theme::on_accent : theme::text, sub = on ? theme::on_accent_dim : theme::dim;
     int x = 14;
     const Image* im = r.image.empty() ? nullptr : a.image(r.image, 32);
     if (im && *im) { c.image(*im, x + (32 - im->w) / 2, y + (kRow - im->h) / 2, 5); x += 42; }
