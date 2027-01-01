@@ -165,3 +165,23 @@ jobs:
           gh release view "setup-$v" > /dev/null 2>&1 && exit 0
           gh release create "setup-$v" "$exe" --prerelease --title "Squeezebox Setup $v (not yet tested on real devices)" --target "$GITHUB_SHA" \
             --notes "Tries, installs and removes the new software on a Squeezebox Radio or Touch. The software has only run on a PC and in emulators so far, not on a real device: start with the trial, which installs nothing. How to use it: radio/docs/install.md. Licences and sources: radio/README.md."
+          # The link in the README leads to this branch. It holds only the newest app, without history.
+          at="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          there=$(curl -sfL "$at/raw/downloads/README.md" | sed -n '1s/.*version //p')
+          [ "$(printf '%s\n' "$there" "$v" | sort -V | tail -1)" = "$v" ] || exit 0  # a newer one is there already
+          mkdir downloads && cp "$exe" downloads/ && cd downloads
+          {
+            echo "# Squeezebox Setup, version $v"
+            echo
+            echo "This branch only holds the finished setup app for Windows: **[download SqueezeboxSetup.exe]($at/raw/downloads/SqueezeboxSetup.exe)**"
+            echo
+            echo "**The software has only run on a PC and in emulators so far, not on a real device.** Start with the trial, which installs nothing."
+            echo
+            echo "- [How to use it]($at/blob/$GITHUB_SHA/radio/docs/install.md)"
+            echo "- [Source of this version]($at/tree/$GITHUB_SHA) and [licences of all parts]($at/blob/$GITHUB_SHA/radio/README.md#licences)"
+            echo "- SHA-256: \`$(sha256sum SqueezeboxSetup.exe | cut -d' ' -f1)\`"
+          } > README.md
+          echo '*.exe binary' > .gitattributes
+          git init -q -b downloads && git add -A
+          git -c user.name=github-actions -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Squeezebox Setup $v"
+          git push -f "https://x-access-token:$GH_TOKEN@${GITHUB_SERVER_URL#https://}/$GITHUB_REPOSITORY" downloads
