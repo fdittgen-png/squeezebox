@@ -13,7 +13,7 @@ std::string clock_text(time_t t) {
   localtime_r(&t, &m);
   return strf("%d:%02d", m.tm_hour, m.tm_min);
 }
-bool clock_set() { return time(nullptr) > 1735689600; }
+bool clock_set() { return time(nullptr) > kClockValid; }
 std::string mmss(int s) { return s >= 3600 ? strf("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : strf("%d:%02d", s / 60, s % 60); }
 }  // namespace
 
@@ -30,9 +30,9 @@ void App::draw_bar(Canvas& c, const std::string& title) {
     if (l && l->tiles) { button(Icon::Power, 0, 0, 56, kBar, 22, theme::dim, [this] { set_power(false); }); x0 = 60; }
   }
   int x = W;
-  if (!sink_fixed_ || mode_ == Mode::Blu) {
+  if (!sink_fixed_ || (source() && source()->remote())) {
     x -= 52;
-    bool m = mode_ == Mode::Blu ? blu_st_.mute : mute_;
+    bool m = level().mute;
     button(m ? Icon::Mute : Icon::Volume, x, 0, 52, kBar, 22, m ? theme::bad : theme::text, [this] { show_volume(); });
   }
   if (mode_ != Mode::None && top() && !top()->is_now() && stack_.size() > 1) {
@@ -41,11 +41,9 @@ void App::draw_bar(Canvas& c, const std::string& title) {
   }
   if (x == W) x -= 14; else x -= 4;
   if (clock_set()) { std::string t = clock_text(time(nullptr)); x -= c.text_width(t, 18, true); c.text(x, 29, t, 18, theme::text, true); x -= 10; }
-  if (cfg_.hardware && !online_) { x -= 20; c.icon(Icon::Wifi, x, 12, 20, theme::bad); x -= 8; }
-  if (sleep_at_) { x -= 20; c.icon(Icon::Moon, x, 12, 20, theme::dim); x -= 8; }
-  bool al = snooze_at_;
-  for (auto& a : alarms_) al |= a.on;
-  if (al) { x -= 20; c.icon(Icon::Alarm, x, 12, 20, theme::dim); x -= 8; }
+  if (!online_) { x -= 20; c.icon(Icon::Wifi, x, 12, 20, theme::bad); x -= 8; }
+  if (sleep_.on()) { x -= 20; c.icon(Icon::Moon, x, 12, 20, theme::dim); x -= 8; }
+  if (clock_.set()) { x -= 20; c.icon(Icon::Alarm, x, 12, 20, theme::dim); x -= 8; }
   c.text(x0, 30, title, 20, theme::dim, true, x - x0 - 6);
 }
 
@@ -119,7 +117,7 @@ void NowTouch::draw(Canvas& c, App& a) {
       moving_ |= c.marquee(x, y + 26, small, 16, theme::dim, false, w, mono_ms() - since_, Align::Left);
     }
   }
-  if (!n.quality.empty()) c.text(x, n.total > 0 ? 176 : 198, n.quality, 13, theme::faint, false, w);
+  if (!n.quality.empty()) c.text(n.total > 0 ? x + 44 : x, n.total > 0 ? 208 : 198, n.quality, 13, theme::faint, false, n.total > 0 ? w - 88 : w, n.total > 0 ? Align::Center : Align::Left);
 
   // Place in the song. Where the source allows it, the line can be pulled.
   if (n.total > 0) {
@@ -172,6 +170,11 @@ void NowTouch::clock(Canvas& c, App& a) {
     int w = c.text_width(s, 20, true) + 30, x = (W - w) / 2;
     c.icon(Icon::Alarm, x, 224, 22, theme::accent);
     c.text(x + 30, 242, s, 20, theme::accent, true);
+    if (a.snoozed()) {
+      c.round_rect(328, 218, 136, 42, 12, a.pressed(312, 208, W - 312, H - 208) ? theme::text : theme::line);
+      c.text(328, 246, "Alarm off", 18, a.pressed(312, 208, W - 312, H - 208) ? theme::on_accent : theme::text, true, 136, Align::Center);
+      a.hot(312, 208, W - 312, H - 208, [&a] { a.end_snooze(); });
+    }
   }
 }
 
@@ -207,19 +210,12 @@ void App::button(Icon i, int x, int y, int w, int h, int size, Color c, std::fun
   cv_.icon(i, x + (w - size) / 2, cy - size / 2, size, c);
   hot(x, y, w, h, std::move(f));
 }
-void App::answer_ring(bool more) { if (more) snooze(); else end_ring(); }
-time_t App::next_alarm(time_t t) const {
-  time_t nx = snooze_at_;
-  for (auto& al : alarms_) { time_t n = al.next(t); if (n && (!nx || n < nx)) nx = n; }
-  return nx && nx - t < 24 * 3600 ? nx : 0;
-}
-
 bool App::before_input(const Event& e) {
   dirty_ = true;
   if (e.type == Event::Near) { last_input_ = std::max(last_input_, mono_ms() - 19000); return true; }  // light up for a moment
   if (!e.touch()) {
     bool arrow = e.key == Key::Up || e.key == Key::Down || e.key == Key::Right || e.key == Key::Left;
-    if (e.remote && arrow && !remote_ && power_ && !ringing_) {
+    if (e.remote && arrow && !remote_ && power_ && !clock_.ringing()) {
       // The first arrow only brings the marked line and the large letters, so that nothing is chosen unseen.
       remote_ = true;
       last_input_ = mono_ms();
@@ -230,7 +226,7 @@ bool App::before_input(const Event& e) {
     swallow_ = false;
     if (e.remote && e.key >= Key::D0 && e.key <= Key::D9 && (dynamic_cast<TextScreen*>(top()) || dynamic_cast<TimeScreen*>(top()))) remote_ = true;
     // Number keys call the presets, as the six buttons on the Radio do, unless something is being typed.
-    if (e.key >= Key::D1 && e.key <= Key::D6 && power_ && !ringing_ && !dynamic_cast<TextScreen*>(top()) && !dynamic_cast<TimeScreen*>(top())) {
+    if (e.key >= Key::D1 && e.key <= Key::D6 && power_ && !clock_.ringing() && !dynamic_cast<TextScreen*>(top()) && !dynamic_cast<TimeScreen*>(top())) {
       Event p = e;
       p.key = (Key)((int)Key::Preset1 + (int)e.key - (int)Key::D1);
       last_input_ = mono_ms();
@@ -242,10 +238,11 @@ bool App::before_input(const Event& e) {
     return false;
   }
   int64_t before = mono_ms() - last_input_;
+  if (e.type == Event::Down && toast_until_ && mono_ms() - toast_since_ > 500) toast_until_ = 0;
   last_input_ = mono_ms();
   fx_ = e.x;
   fy_ = e.y;
-  auto keep = stack_.empty() ? nullptr : stack_.back();
+  auto keep = top_screen();
   if (e.type == Event::Down) {
     finger_ = true;
     swallow_ = false;
@@ -287,24 +284,23 @@ void App::row_menu(const Row& r) {
   push(s);
 }
 void App::show_volume() {
-  if (sink_fixed_ && mode_ != Mode::Blu) { toast("The volume is fixed. Settings, Sound changes that.", Icon::Speaker); return; }
+  if (sink_fixed_ && !(source() && source()->remote())) { toast("The volume is fixed. Settings, Sound changes that.", Icon::Speaker); return; }
   vol_until_ = mono_ms() + 4000;
   dirty_ = true;
 }
 void App::draw_overlay() {
   int64_t now = mono_ms();
-  if (vol_until_ > now && !ringing_) {
-    bool blu = mode_ == Mode::Blu;
-    int v = std::max(0, blu ? blu_st_.volume : vol_);
-    bool m = blu ? blu_st_.mute : mute_;
+  if (vol_until_ > now && !clock_.ringing()) {
+    int v = std::max(0, level().volume);
+    bool m = level().mute;
     const int y = 196, h = H - y, cy = 232, sx = 134, sw = 208;
     cv_.round_rect(8, y, W - 16, 70, 14, theme::panel);
     cv_.round_rect(8, y, W - 16, 1, 0, theme::faint);
     hot(0, y, W, h, [] {});  // nothing below reacts
     auto stay = [this] { vol_until_ = mono_ms() + 3000; };
-    button(m ? Icon::Mute : Icon::Volume, 8, y, 64, h, 28, m ? theme::bad : theme::text, [this, stay, blu] { set_mute(blu ? !blu_st_.mute : !mute_); stay(); }, cy);
-    button(Icon::Minus, 72, y, 56, h, 26, theme::text, [this, stay] { input({Event::Volume, Key::None, -2}); stay(); }, cy);
-    button(Icon::Plus, 348, y, 56, h, 26, theme::text, [this, stay] { input({Event::Volume, Key::None, 2}); stay(); }, cy);
+    button(m ? Icon::Mute : Icon::Volume, 8, y, 64, h, 28, m ? theme::bad : theme::text, [this, stay] { set_mute(!level().mute); stay(); }, cy);
+    button(Icon::Minus, 72, y, 56, h, 26, theme::text, [this, stay] { turn(-2); stay(); }, cy);
+    button(Icon::Plus, 348, y, 56, h, 26, theme::text, [this, stay] { turn(2); stay(); }, cy);
     cv_.round_rect(sx, cy - 5, sw, 10, 5, theme::line);
     if (v > 0) cv_.round_rect(sx, cy - 5, std::max(10, sw * v / 100), 10, 5, m ? theme::faint : theme::accent);
     cv_.circle(sx + sw * v / 100, cy, 13, m ? theme::faint : theme::text);
@@ -316,7 +312,7 @@ void App::draw_overlay() {
         int old = (int)lrint(vol_drag_);
         vol_drag_ = std::max(0.0, std::min(100.0, vol_drag_ + e.dx * 100.0 / sw));
         int d = (int)lrint(vol_drag_) - old;
-        if (d) change_volume(d);
+        if (d) turn(d);
       }
       stay();
     });
@@ -324,7 +320,9 @@ void App::draw_overlay() {
   }
   if (toast_until_ > now) {
     auto l = cv_.wrap(toast_, 18, true, 380, 2);
-    int h = 24 + 24 * (int)l.size(), y = 256 - h;
+    // At the bottom of a list, but above the buttons of what is playing. Touching it only puts it away.
+    int h = 24 + 24 * (int)l.size(), y = (top() && top()->is_now() && mode_ != Mode::None ? 204 : 256) - h;
+    hot(20, y, W - 40, h, [this] { toast_until_ = 0; });
     cv_.round_rect(20, y, W - 40, h, 14, theme::line);
     cv_.icon(toast_icon_, 34, y + h / 2 - 14, 28, theme::accent);
     for (size_t i = 0; i < l.size(); i++) cv_.text(76, y + 30 + 24 * (int)i, l[i], 18, theme::text, true, 374);

@@ -158,3 +158,11 @@ func TestPageIsPrivate(t *testing.T) {
 		}
 	}
 }
+
+func TestStarted(t *testing.T) {
+	for out, want := range map[string]bool{"RUNNING\nlog line": true, "Stopping\r\nRUNNING\r\n": true, "NOT RUNNING\nsbradio: RUNNING into trouble": false, "": false} {
+		if started(out) != want {
+			t.Errorf("started(%q) is not %v", out, want)
+		}
+	}
+}

@@ -103,6 +103,9 @@ shot PICS/29-yt.ppm
 choose Mischung
 wait 1500
 shot PICS/30-blunow.ppm
+hold 4
+wait 300
+shot PICS/33-blupreset.ppm
 vol 5
 wait 1500
 click home
@@ -132,4 +135,7 @@ wait 100
 click 2
 wait 2500
 shot PICS/32-preset2.ppm
+click 4
+wait 1500
+shot PICS/34-blurecall.ppm
 quit x

@@ -50,11 +50,101 @@ std::vector<Song> look_up(const Catalog& c, const std::vector<std::string>& path
 }  // namespace
 
 // ---- Player ----
+LocalSource::LocalSource(App& a) : Source(a, Mode::Local), player(a.audio()) {
+  player.trash = [this](std::shared_ptr<void> p) { a_.trash(std::move(p)); };
+  player.set_gain((MediaFile::Gain)a_.store().geti("levelling", 0));
+}
+void LocalSource::save() { if (player.song()) write_file_atomic(a_.config().data + "/queue", player.dump()); }
+void LocalSource::background() {
+  if (!player.tick()) return;
+  a_.redraw();
+  if (a_.mode() == mode) a_.publish();
+}
+void LocalSource::toggle() {
+  player.toggle();
+  if (!player.playing()) save();
+  a_.publish();
+}
+void LocalSource::skip(bool next) { player.step(next ? 1 : -1); a_.publish(); }
+void LocalSource::seek(int s) { player.seek(s); a_.publish(); }
+void LocalSource::play(std::vector<Song> v, int at) {
+  if (v.empty()) { a_.toast("There is no music here", Icon::Music); return; }
+  a_.take(mode);
+  loaded_ = true;
+  a_.store().set("source", "local");
+  player.play(std::move(v), at);
+  save();
+  a_.show_now();
+  a_.publish();
+}
+void LocalSource::add(std::vector<Song> v, bool next) {
+  if (!player.song()) { play(std::move(v), 0); return; }
+  player.add(std::move(v), next);
+  save();
+  a_.toast(next ? "Comes next" : "Added to the queue", Icon::Check);
+}
+void LocalSource::jump(int i) { a_.take(mode); player.jump(i); save(); a_.show_now(); a_.publish(); }
+void LocalSource::remove(int i) { player.remove(i); save(); a_.publish(); }
+void LocalSource::cycle(bool shuffle) {
+  if (shuffle) { player.set_shuffle(!player.shuffle()); a_.toast(player.shuffle() ? "Shuffle on" : "Shuffle off", Icon::Shuffle); return; }
+  static const char* t[] = {"Repeat off", "Repeat everything", "Repeat this song"};
+  player.set_repeat((LocalPlayer::Repeat)((player.repeat() + 1) % 3));
+  a_.toast(t[player.repeat()], Icon::Repeat);
+}
+void LocalSource::library_changed(const std::vector<Drive>& gone) {
+  for (auto& d : gone) player.use_drive_gone(d.mount);
+  if (!gone.empty() && a_.mode() == mode && !player.active()) a_.publish();
+  auto c = a_.catalog();
+  if (loaded_ || c->songs.empty() || player.song()) return;
+  loaded_ = true;
+  player.restore(read_file(a_.config().data + "/queue", 4 << 20), *c);
+}
+std::string LocalSource::bookmark(std::string& name) {
+  const Song* s = player.song();
+  if (!s) return "";
+  name = s->album.empty() ? s->title : s->album;
+  return "local|" + url_encode(name) + "|" + url_encode(s->path);
+}
+void LocalSource::recall(const std::string& b) {
+  auto f = split(b, '|');
+  if (f.size() < 2) return;
+  std::string path = url_decode(f[1]);
+  auto c = a_.catalog();
+  for (auto& a : c->albums)
+    for (int i : a.songs) if (c->songs[i].path == path) { play_all(pick(*c, a.songs)); return; }
+  for (auto& s : c->songs) if (s.path == path) { play({s}, 0); return; }
+  // The search may not have come this far yet: play the folder.
+  a_.async([this, path, c]() -> std::function<void()> {
+    std::vector<std::string> f;
+    if (!access(path.c_str(), R_OK)) for (auto& e : Library::list(path.substr(0, path.rfind('/')))) if (!e.dir && is_audio_file(e.name)) f.push_back(e.path);
+    int at = (int)(std::find(f.begin(), f.end(), path) - f.begin());
+    auto v = std::make_shared<std::vector<Song>>(look_up(*c, f));
+    return [this, v, at] { if (v->empty()) a_.toast("The card with this music is not there", Icon::Card); else play(*v, player.shuffle() ? -1 : at); };
+  });
+}
+void LocalSource::now(NowPlaying& n) {
+  n.source = "My music";
+  n.error = player.error();
+  const Song* s = player.song();
+  if (!s) return;
+  TrackInfo i = player.info();
+  for (auto& d : a_.drives()) if (starts_with(s->path, d.mount + "/")) n.source = d.name;
+  n.title = s->title;
+  n.line2 = s->artist.empty() ? s->album_artist : s->artist;
+  n.line3 = s->album + (s->year && !s->album.empty() ? strf(" (%d)", s->year) : "");
+  n.image = "cover:" + s->path;
+  n.playing = player.playing();
+  n.waiting = n.playing && !player.sounding();
+  n.total = player.total();
+  n.secs = player.seconds();
+  n.can_skip = player.queue().size() > 1;
+  n.can_seek = n.total > 0;
+  if (!i.codec.empty()) n.quality = i.codec + strf("  \xC2\xB7  %g kHz", i.rate / 1000.0) + (i.bitrate ? strf("  \xC2\xB7  %d kbit/s", i.bitrate) : "");
+}
+
+// ---- Cards and drives ----
 void App::start_library() {
   srand((unsigned)(time(nullptr) ^ mono_ms()));
-  local_.reset(new LocalPlayer(audio_));
-  local_->trash = [this](std::shared_ptr<void> p) { trash(std::move(p)); };
-  local_->set_gain((MediaFile::Gain)st_.geti("levelling", 0));
   lib_.reset(new Library(cfg_.media, cfg_.data));
   lib_->on_change = [this] { post([this] { library_changed(); }); };
   lib_->start();
@@ -62,83 +152,13 @@ void App::start_library() {
 void App::library_changed() {
   auto d = lib_->drives();
   bool more = d.size() > drives_.size(), less = d.size() < drives_.size();
-  for (auto& o : drives_)
-    if (std::none_of(d.begin(), d.end(), [&](const Drive& x) { return x.mount == o.mount; })) {
-      local_->use_drive_gone(o.mount);
-      if (mode_ == Mode::Local && !local_->active()) publish();
-    }
+  std::vector<Drive> gone;
+  for (auto& o : drives_) if (std::none_of(d.begin(), d.end(), [&](const Drive& x) { return x.mount == o.mount; })) gone.push_back(o);
   if (last_tick_ && mono_ms() > 30000 && (more || less)) toast(more ? d.back().name + " found" : "Drive removed", more && !d.back().usb ? Icon::Card : Icon::Usb);
   drives_ = d;
-  auto c = lib_->catalog();
-  if (!queue_loaded_ && !c->songs.empty() && !local_->song()) {
-    queue_loaded_ = true;
-    local_->restore(read_file(cfg_.data + "/queue", 4 << 20), *c);
-  }
+  local_.library_changed(gone);
   dirty_ = true;
   refresh_home();
-}
-void App::save_queue() {
-  if (local_ && local_->song()) { write_file_atomic(cfg_.data + "/queue", local_->dump()); queue_at_ = local_->index(); }
-}
-void App::local_tick() {
-  if (!local_) return;
-  if (local_->tick()) {
-    dirty_ = true;
-    if (mode_ == Mode::Local) publish();
-  }
-  if (mode_ == Mode::Local && last_minute_ != 0) {
-    static int sec = -1;
-    int s = local_->seconds();
-    if (s != sec) { sec = s; if (top() && (top()->is_now() || stack_.size() == 1)) dirty_ = true; }
-  }
-}
-void App::local_toggle() {
-  local_->toggle();
-  if (!local_->playing()) save_queue();
-  publish();
-}
-void App::play_local(std::vector<Song> v, int at) {
-  if (v.empty()) { toast("There is no music here", Icon::Music); return; }
-  if (mode_ != Mode::Local) take(Mode::Local);
-  queue_loaded_ = true;
-  st_.set("source", "local");
-  local_->play(std::move(v), at);
-  save_queue();
-  show_now();
-  publish();
-}
-void App::play_preset_local(const std::string& path) {
-  auto c = lib_->catalog();
-  for (auto& a : c->albums)
-    for (int i : a.songs) if (c->songs[i].path == path) { bool sh = local_->shuffle(); play_local(pick(*c, a.songs), sh ? -1 : 0); return; }
-  for (auto& s : c->songs) if (s.path == path) { play_local({s}, 0); return; }
-  // The search may not have come this far yet: play the folder.
-  async([this, path, c]() -> std::function<void()> {
-    std::vector<std::string> f;
-    if (!access(path.c_str(), R_OK)) for (auto& e : Library::list(path.substr(0, path.rfind('/')))) if (!e.dir && is_audio_file(e.name)) f.push_back(e.path);
-    int at = (int)(std::find(f.begin(), f.end(), path) - f.begin());
-    auto v = std::make_shared<std::vector<Song>>(look_up(*c, f));
-    return [this, v, at] { if (v->empty()) toast("The card with this music is not there", Icon::Card); else play_local(*v, local_->shuffle() ? -1 : at); };
-  });
-}
-void App::local_now(NowPlaying& n) {
-  n.source = "My music";
-  n.error = local_->error();
-  const Song* s = local_->song();
-  if (!s) return;
-  TrackInfo i = local_->info();
-  for (auto& d : drives_) if (starts_with(s->path, d.mount + "/")) n.source = d.name;
-  n.title = s->title;
-  n.line2 = s->artist.empty() ? s->album_artist : s->artist;
-  n.line3 = s->album + (s->year && !s->album.empty() ? strf(" (%d)", s->year) : "");
-  n.image = "cover:" + s->path;
-  n.playing = local_->playing();
-  n.waiting = n.playing && !local_->sounding();
-  n.total = local_->total();
-  n.secs = local_->seconds();
-  n.can_skip = local_->queue().size() > 1;
-  n.can_seek = n.total > 0;
-  if (!i.codec.empty()) n.quality = i.codec + strf("  \xC2\xB7  %g kHz", i.rate / 1000.0) + (i.bitrate ? strf("  \xC2\xB7  %d kbit/s", i.bitrate) : "");
 }
 std::string App::cover_data(const std::string& url) {
   std::string p = url.substr(6), b = embedded_cover(p);
@@ -151,18 +171,8 @@ std::string App::cover_data(const std::string& url) {
 
 // ---- Menus ----
 void App::add_acts(Row& r, std::function<std::vector<Song>()> songs) {
-  r.acts.push_back({Icon::Next, "Play next", [this, songs] {
-    if (!local_->song()) { play_local(songs(), 0); return; }
-    local_->add(songs(), true);
-    save_queue();
-    toast("Comes next", Icon::Check);
-  }});
-  r.acts.push_back({Icon::Queue, "Add to the queue", [this, songs] {
-    if (!local_->song()) { play_local(songs(), 0); return; }
-    local_->add(songs(), false);
-    save_queue();
-    toast("Added to the queue", Icon::Check);
-  }});
+  r.acts.push_back({Icon::Next, "Play next", [this, songs] { local_.add(songs(), true); }});
+  r.acts.push_back({Icon::Queue, "Add to the queue", [this, songs] { local_.add(songs(), false); }});
 }
 Row App::song_row(const Song& s) {
   Row r;
@@ -178,7 +188,7 @@ Row App::album_row(const Cat& c, int i) {
   Row r = row(Icon::Disc, a.name, [this, c, i] { open_album(c, i); });
   r.sub = a.artist + (a.year ? strf("  \xC2\xB7  %d", a.year) : "");
   r.image = "cover:" + c->songs[a.songs[0]].path;
-  r.play = [this, c, i] { play_local(pick(*c, c->albums[i].songs), local_->shuffle() ? -1 : 0); };
+  r.play = [this, c, i] { local_.play_all(pick(*c, c->albums[i].songs)); };
   add_acts(r, [c, i] { return pick(*c, c->albums[i].songs); });
   return r;
 }
@@ -201,13 +211,13 @@ void App::open_music() {
     if (!c->playlists.empty()) s->rows.push_back(row(Icon::Queue, "Playlists", [this] { open_playlists(); }));
     Row m = row(Icon::Shuffle, "Shuffle everything", [this] {
       auto c = lib_->catalog();
-      local_->set_shuffle(true);
+      local_.player.set_shuffle(true);
       std::vector<Song> v = c->songs;
       if (v.size() > 5000) {  // enough for two weeks
         for (size_t i = v.size(); i > 1; i--) std::swap(v[i - 1], v[(size_t)(rand() / (RAND_MAX + 1.0) * (double)i)]);
         v.resize(5000);
       }
-      play_local(std::move(v), -1);
+      local_.play(std::move(v), -1);
     });
     m.arrow = false;
     s->rows.push_back(m);
@@ -216,7 +226,7 @@ void App::open_music() {
   else for (auto& d : drives_) s->rows.push_back(row(Icon::Folder, "Folders on " + d.name, [this, d] { open_folder(d.mount, d.name); }));
   for (auto& d : drives_) {
     Row e = row(Icon::Eject, "Take out " + d.name, [this, d] {
-      if (local_->song() && starts_with(local_->song()->path, d.mount + "/")) { if (mode_ == Mode::Local) take(Mode::None); local_->stop(); }
+      if (local_.player.song() && starts_with(local_.player.song()->path, d.mount + "/")) { if (mode_ == Mode::Local) take(Mode::None); local_.player.stop(); }
       async([this, d]() -> std::function<void()> {
         sleep_ms(700);  // the player lets go of its file
         bool ok = lib_->eject(d);
@@ -237,7 +247,7 @@ void App::open_artists() {
     auto& a = c->artists[i];
     Row r = row(Icon::Person, a.first, [this, c, i] { open_artist(c, (int)i); });
     if (!a.second.empty()) { r.sub = count(a.second.size(), "album", "albums"); r.image = "cover:" + c->songs[c->albums[a.second.back()].songs[0]].path; }
-    r.play = [this, c, i] { play_local(songs_of(*c, (int)i), local_->shuffle() ? -1 : 0); };
+    r.play = [this, c, i] { local_.play_all(songs_of(*c, (int)i)); };
     add_acts(r, [c, i] { return songs_of(*c, (int)i); });
     s->rows.push_back(std::move(r));
   }
@@ -247,7 +257,7 @@ void App::open_artist(Cat c, int i) {
   auto& a = c->artists[i];
   if (a.second.empty()) { open_songs(a.first, songs_of(*c, i), false, false); return; }
   auto s = list(a.first);
-  Row all = row(Icon::Play, "Play everything", [this, c, i] { play_local(songs_of(*c, i), local_->shuffle() ? -1 : 0); });
+  Row all = row(Icon::Play, "Play everything", [this, c, i] { local_.play_all(songs_of(*c, i)); });
   all.arrow = false;
   s->rows.push_back(all);
   for (int k : a.second) { Row r = album_row(c, k); r.sub = (c->albums[k].year ? strf("%d  \xC2\xB7  ", c->albums[k].year) : "") + count(c->albums[k].songs.size(), "song", "songs"); s->rows.push_back(std::move(r)); }
@@ -271,7 +281,7 @@ void App::open_songs(const std::string& title, std::vector<Song> v, bool sorted,
   s->sorted = sorted;
   auto all = std::make_shared<std::vector<Song>>(std::move(v));
   if (!sorted && all->size() > 1) {
-    Row p = row(Icon::Play, "Play everything", [this, all] { local_->set_shuffle(false); play_local(*all, 0); }), m = row(Icon::Shuffle, "Shuffle", [this, all] { local_->set_shuffle(true); play_local(*all, -1); });
+    Row p = row(Icon::Play, "Play everything", [this, all] { local_.player.set_shuffle(false); local_.play(*all, 0); }), m = row(Icon::Shuffle, "Shuffle", [this, all] { local_.player.set_shuffle(true); local_.play(*all, -1); });
     p.arrow = m.arrow = false;
     p.sub = count(all->size(), "song", "songs");
     int t = 0;
@@ -291,7 +301,7 @@ void App::open_songs(const std::string& title, std::vector<Song> v, bool sorted,
       r.text = (x.track ? strf("%d  ", x.track) : "") + x.title;
       if (x.artist == x.by() || x.album_artist.empty()) r.sub.clear();
     }
-    r.ok = [this, all, i] { play_local(*all, (int)i); };
+    r.ok = [this, all, i] { local_.play(*all, (int)i); };
     s->rows.push_back(std::move(r));
   }
   s->select(0);
@@ -310,7 +320,7 @@ void App::open_genre_list() {
       // The albums that belong to it, then the songs
       auto s = list(c->genres[i].first);
       auto all = std::make_shared<std::vector<int>>(c->genres[i].second);
-      Row m = row(Icon::Shuffle, "Shuffle", [this, c, all] { local_->set_shuffle(true); play_local(pick(*c, *all), -1); });
+      Row m = row(Icon::Shuffle, "Shuffle", [this, c, all] { local_.player.set_shuffle(true); local_.play(pick(*c, *all), -1); });
       m.arrow = false;
       m.sub = count(all->size(), "song", "songs");
       s->rows.push_back(m);
@@ -348,7 +358,7 @@ void App::open_folder(const std::string& dir, const std::string& title) {
         Row r = song_row((*songs)[i]);
         r.text = stem((*songs)[i].path);  // in a folder one looks for the name of the file
         r.sub.clear();
-        r.ok = [this, songs, i] { play_local(*songs, (int)i); };
+        r.ok = [this, songs, i] { local_.play(*songs, (int)i); };
         s->rows.push_back(std::move(r));
       }
       if (!first.empty()) { Row p = row(Icon::Picture, "Show the pictures", [this, dir] { show_pictures(dir, ""); }); s->rows.push_back(p); }
@@ -399,7 +409,7 @@ void App::search_music() {
     for (size_t i = 0; i < hits->size(); i++) {
       if (!shown++) s->rows.push_back(heading("Songs"));
       Row r = song_row((*hits)[i]);
-      r.ok = [this, hits, i] { play_local(*hits, (int)i); };
+      r.ok = [this, hits, i] { local_.play(*hits, (int)i); };
       s->rows.push_back(std::move(r));
     }
     s->select(0);
@@ -409,19 +419,19 @@ void App::search_music() {
 void App::open_queue() {
   auto s = list("Queue");
   s->empty = "The queue is empty";
-  auto& q = local_->queue();
+  auto& q = local_.player.queue();
   for (size_t i = 0; i < q.size(); i++) {
     Row r;
-    bool cur = (int)i == local_->index();
+    bool cur = (int)i == local_.player.index();
     r.icon = cur ? Icon::Play : Icon::Count;
     r.text = q[i].title;
     r.sub = q[i].artist;
     if (q[i].seconds) r.value = mmss((int)q[i].seconds);
-    r.ok = [this, i] { if (mode_ != Mode::Local) take(Mode::Local); local_->jump((int)i); save_queue(); show_now(); publish(); };
-    r.acts.push_back({Icon::Delete, "Remove from the queue", [this, i] { local_->remove((int)i); save_queue(); back(); open_queue(); publish(); }});
+    r.ok = [this, i] { local_.jump((int)i); };
+    r.acts.push_back({Icon::Delete, "Remove from the queue", [this, i] { local_.remove((int)i); back(); open_queue(); }});
     s->rows.push_back(std::move(r));
   }
-  s->select(std::max(0, local_->index()));
+  s->select(std::max(0, local_.player.index()));
   push(s);
 }
 
@@ -495,7 +505,7 @@ void App::open_pictures() {
 // Rings there when the alarm is set to it, and joins in after a minute without an answer: the amplifier on the
 // outputs may be switched off, and the Touch cannot know.
 void App::speaker_alarm() {
-  if (beeper_ || (ring_preset_ >= 0 && mono_ms() - ring_since_ < 60000)) return;
+  if (beeper_ || (clock_.entry().preset >= 0 && clock_.ringing_for(mono_ms()) < 60000)) return;
   beeper_ = std::make_shared<Beeper>();
   Beeper* b = beeper_.get();
   AudioConfig cfg = cfg_.audio;

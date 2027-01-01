@@ -11,10 +11,14 @@ sleep 2
 killall -9 jive jive_alsa 2>/dev/null
 killall -9 $P shairport-sync 2>/dev/null
 export SB_BIN=/tmp/sb SB_SHARE=/tmp/sb/share SB_DATA=/tmp/sb/data
+rm -f /tmp/$P.alive   # of an earlier trial
 old=$(cat /var/run/squeezeplay.pid)
 /tmp/sb/$P-run < /dev/null > /dev/null 2>&1 &
 echo $! > /var/run/squeezeplay.pid
 kill $old
-sleep 8
-if [ -f /tmp/$P.alive ]; then echo "RUNNING"; else echo "NOT RUNNING"; fi
+# It writes this file once it is up. The first start reads all fonts and certificates and takes longer on some.
+n=0
+while [ ! -f /tmp/$P.alive ] && [ $n -lt 25 ]; do sleep 1; n=$((n + 1)); done
+sleep 3   # and is it still there after a moment?
+if [ -f /tmp/$P.alive ] && kill -0 "$(cat /var/run/squeezeplay.pid)" 2>/dev/null; then echo "RUNNING"; else echo "NOT RUNNING"; fi
 grep $P /var/log/messages | tail -15

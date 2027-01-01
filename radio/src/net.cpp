@@ -167,7 +167,8 @@ bool Conn::connect(const std::string& host, int port, bool tls, int timeout_ms, 
   hints.ai_family = AF_INET;
   hints.ai_socktype = SOCK_STREAM;
   if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) || !res) {
-    error = "Server not found";
+    auto ifs = interfaces();
+    error = std::any_of(ifs.begin(), ifs.end(), [](const Iface& i) { return i.addr >> 16 != 0xA9FE; }) ? "Server not found" : "No network";
     return false;
   }
   for (addrinfo* a = res; a && fd_ < 0; a = a->ai_next) {
@@ -321,6 +322,10 @@ bool Http::line(std::string& s) {
   }
 }
 bool Http::request(const Url& u, const HttpOpts& o) {
+  std::string to = u.scheme + u.host + ":" + std::to_string(u.port);
+  bool again = reusable_ && left_ == 0 && !chunked_ && pos_ == buf_.size() && to == peer_ && c_.ok();
+  reusable_ = false;
+  peer_ = to;
   buf_.clear();
   pos_ = 0;
   h_.clear();
@@ -328,17 +333,25 @@ bool Http::request(const Url& u, const HttpOpts& o) {
   left_ = length = -1;
   timeout_ = o.timeout_ms;
   if (u.scheme != "http" && u.scheme != "https") { error = "Unsupported address"; return false; }
-  if (!c_.connect(u.host, u.port, u.scheme == "https", o.timeout_ms, o.verify)) { error = c_.error; return false; }
+  if (!again && !c_.connect(u.host, u.port, u.scheme == "https", o.timeout_ms, o.verify)) { error = c_.error; return false; }
   bool def = u.port == (u.scheme == "https" ? 443 : 80);
   std::string r = o.method + " " + u.path + " HTTP/1.1\r\nHost: " + u.host + (def ? "" : ":" + std::to_string(u.port)) +
-                  "\r\nUser-Agent: SqueezeboxRadio/1.0\r\nAccept: */*\r\nConnection: close\r\n";
+                  "\r\nUser-Agent: SqueezeboxRadio/1.0\r\nAccept: */*\r\nConnection: " + (o.keep ? "keep-alive" : "close") + "\r\n";
   if (!u.userinfo.empty()) r += "Authorization: Basic " + base64(url_decode(u.userinfo)) + "\r\n";
   for (auto& h : o.headers) r += h + "\r\n";
   if (!o.body.empty() || o.method == "POST")
     r += "Content-Type: " + o.content_type + "\r\nContent-Length: " + std::to_string(o.body.size()) + "\r\n";
   std::string l;
-  if (!c_.write(r + "\r\n" + o.body) || !line(l)) { error = "Server closed the connection"; return false; }
+  bool ok = c_.write(r + "\r\n" + o.body) && line(l);
+  if (!ok && again) {  // the server had closed it in the meantime
+    buf_.clear();
+    pos_ = 0;
+    if (!c_.connect(u.host, u.port, u.scheme == "https", o.timeout_ms, o.verify)) { error = c_.error; return false; }
+    ok = c_.write(r + "\r\n" + o.body) && line(l);
+  }
+  if (!ok) { error = "Server closed the connection"; return false; }
   // "HTTP/1.1 200 OK", or "ICY 200 OK" from old Shoutcast servers.
+  std::string proto = l;
   size_t sp = l.find(' ');
   status = sp == std::string::npos ? 0 : atoi(l.c_str() + sp + 1);
   if (!status) { error = "Unexpected answer"; return false; }
@@ -349,6 +362,7 @@ bool Http::request(const Url& u, const HttpOpts& o) {
   chunked_ = icontains(header("transfer-encoding"), "chunked");
   if (!header("content-length").empty() && !chunked_) left_ = length = strtoll(header("content-length").c_str(), nullptr, 10);
   if (chunked_) left_ = 0;
+  reusable_ = o.keep && starts_with(proto, "HTTP/1.1") && !icontains(header("connection"), "close");
   return true;
 }
 bool Http::open(const std::string& addr, const HttpOpts& o) {
@@ -370,7 +384,12 @@ int Http::read(void* b, int n) {
     std::string l;
     if (!line(l) || (l.empty() && !line(l))) return -1;
     left_ = strtoll(l.c_str(), nullptr, 16);
-    if (left_ <= 0) { left_ = 0; chunked_ = false; return 0; }
+    if (left_ <= 0) {
+      left_ = 0;
+      chunked_ = false;
+      if (reusable_) while (line(l) && !l.empty()) {}
+      return 0;
+    }
   }
   if (left_ == 0) return 0;
   if (left_ > 0 && n > left_) n = (int)left_;
@@ -382,6 +401,9 @@ int Http::read(void* b, int n) {
 
 bool http_fetch(const std::string& url, std::string& out, const HttpOpts& o, size_t max, const Cancel* c, std::string* err) {
   Http h(c);
+  return http_fetch(h, url, out, o, max, err);
+}
+bool http_fetch(Http& h, const std::string& url, std::string& out, const HttpOpts& o, size_t max, std::string* err) {
   out.clear();
   if (!h.open(url, o)) { if (err) *err = h.error; return false; }
   char b[8192];

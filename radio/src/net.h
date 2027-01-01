@@ -50,6 +50,7 @@ struct HttpOpts {
   std::vector<std::string> headers;
   int timeout_ms = 10000;
   bool verify = true;
+  bool keep = false;  // leaves the connection open for the next request: encrypting anew takes this processor a second or two
 };
 
 class Http {
@@ -72,7 +73,8 @@ class Http {
   std::map<std::string, std::string> h_;
   std::string buf_;
   size_t pos_ = 0;
-  bool chunked_ = false;
+  bool chunked_ = false, reusable_ = false;
+  std::string peer_;  // what c_ is connected to
   int64_t left_ = -1;
   int timeout_ = 10000;
 };
@@ -80,6 +82,8 @@ class Http {
 // Fetch a whole body. Empty optional error on success.
 bool http_fetch(const std::string& url, std::string& out, const HttpOpts& o = HttpOpts(), size_t max = 4 << 20,
                 const Cancel* c = nullptr, std::string* err = nullptr);
+// The same with a connection that stays open for the next one, if `o.keep` is set.
+bool http_fetch(Http& h, const std::string& url, std::string& out, const HttpOpts& o, size_t max, std::string* err = nullptr);
 
 int udp_socket(int port, bool broadcast, bool reuse = true);  // -1 on failure; non-blocking
 int tcp_listen(int port);

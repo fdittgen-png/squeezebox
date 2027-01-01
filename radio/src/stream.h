@@ -78,3 +78,5 @@ class TsDemux {
   int pmt_ = -1, audio_ = -1;
   size_t skip_ = 0;
 };
+// What went wrong, in words for the person who chose the station.
+std::string stream_error(const std::string& e);

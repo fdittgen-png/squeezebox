@@ -81,12 +81,16 @@ func (a *App) use(r *Radio) {
 }
 
 func (a *App) connect(addr, password string) error {
+	typed := password != ""
 	if password == "" {
 		password = "1234" // the original software sets this and shows it on its screen
 	}
 	r, err := connect(addr, password)
 	if err == errPassword {
 		a.set(func() { a.addr, a.ask = addr, true })
+		if typed {
+			return errors.New("The Squeezebox did not accept this password.")
+		}
 		return nil
 	}
 	if err != nil {
@@ -178,7 +182,10 @@ func (a *App) again(result string, step func(string, int64, int64)) (string, str
 		return "", "", err
 	}
 	step("Restarting, this takes about a minute", 0, 0)
-	n, err := back(context.Background(), r.Addr, a.password, 15*time.Second)
+	a.mu.Lock()
+	pw := a.password
+	a.mu.Unlock()
+	n, err := back(context.Background(), r.Addr, pw, 15*time.Second)
 	if err != nil {
 		return "", "", err
 	}

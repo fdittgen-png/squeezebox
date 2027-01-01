@@ -113,11 +113,11 @@ class TouchSink : public Sink {
   int rate_for(int in) override { std::lock_guard<std::mutex> l(m_); return best_rate(in, plan_.rates); }
   bool play(int32_t* lr, int frames) override {
     set_gain(false);
+    measure(lr, frames);
     gain_.run(lr, frames, 2);
     // Lossy music can come out of the decoder above full scale. The limiter only acts then; everything else
     // goes through it unchanged.
     lim_.run(lr, frames);
-    measure(lr, frames);
     if (format_ == SampleFormat::S16) to16_.run(lr, (int16_t*)lr, frames * 2);
     else dsp::to_s24(lr, lr, frames * 2);
     return send(lr, frames);

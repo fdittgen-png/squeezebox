@@ -30,6 +30,7 @@ want "resumes"                            'slim STAT STMr'
 want "stops the server for another source" 'lms stop'
 want "finds the BluOS player and its services" 'blu /Browse$'
 want "starts music there"                 'blu /Add\?id=7&playnow=1'
+if [ "$(grep -c 'blu /Add?id=7&playnow=1' "$t/log")" -ge 2 ]; then echo "ok    a preset starts it there again"; else echo "FAIL  a preset starts it there again"; bad=1; fi
 want "sets the volume there"              'blu /Volume\?level=30'
 want "follows its state"                  'blu /Status\?timeout=60&etag='
 want "a preset returns to the server"     'lms playlist play file:///music/'

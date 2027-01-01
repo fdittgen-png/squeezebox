@@ -9,18 +9,16 @@ static std::string clock_text(time_t t) {
   localtime_r(&t, &m);
   return strf("%d:%02d", m.tm_hour, m.tm_min);
 }
-static bool clock_set() { return time(nullptr) > 1735689600; }
+static bool clock_set() { return time(nullptr) > kClockValid; }
 static std::string mmss(int s) { return s >= 3600 ? strf("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : strf("%d:%02d", s / 60, s % 60); }
 
 void App::draw_bar(Canvas& c, const std::string& title) {
   int x = 308;
   if (clock_set()) { std::string t = clock_text(time(nullptr)); x -= c.text_width(t, 15, true); c.text(x, 23, t, 15, theme::text, true); x -= 8; }
   if (bat_.present && bat_.on_battery) { x -= 18; c.icon(Icon::Battery, x, 9, 16, bat_.low ? theme::bad : theme::dim); x -= 6; if (bat_.percent >= 0) { std::string p = strf("%d%%", bat_.percent); x -= c.text_width(p, 12); c.text(x, 22, p, 12, theme::dim); x -= 6; } }
-  if (cfg_.hardware && !online_) { x -= 18; c.icon(Icon::Wifi, x, 9, 16, theme::bad); x -= 6; }
-  if (sleep_at_) { x -= 18; c.icon(Icon::Moon, x, 9, 16, theme::dim); x -= 6; }
-  bool al = snooze_at_;
-  for (auto& a : alarms_) al |= a.on;
-  if (al) { x -= 18; c.icon(Icon::Alarm, x, 9, 16, theme::dim); x -= 6; }
+  if (!online_) { x -= 18; c.icon(Icon::Wifi, x, 9, 16, theme::bad); x -= 6; }
+  if (sleep_.on()) { x -= 18; c.icon(Icon::Moon, x, 9, 16, theme::dim); x -= 6; }
+  if (clock_.set()) { x -= 18; c.icon(Icon::Alarm, x, 9, 16, theme::dim); x -= 6; }
   c.text(12, 23, title, 16, theme::dim, true, x - 18);
 }
 
@@ -35,7 +33,7 @@ class NowScreen : public Screen {
     std::string key = n.title + "\n" + n.line2;
     if (key != key_) { key_ = key; since_ = mono_ms(); }
     if (n.playing) idle_ = mono_ms();
-    if (!a.power_ || n.mode == Mode::None || (!n.playing && mono_ms() - std::max(idle_, a.last_input_) > 300000)) { clock(c, a); return; }
+    if (!a.power() || n.mode == Mode::None || (!n.playing && mono_ms() - std::max(idle_, a.last_input()) > 300000)) { clock(c, a); return; }
     a.draw_bar(c, n.source);
     const Image* im = a.image(n.image, 120);
     if (im && *im) c.image(*im, 12 + (120 - im->w) / 2, 44 + (120 - im->h) / 2, 8);
@@ -82,7 +80,7 @@ class NowScreen : public Screen {
   }
   bool event(const Event& e, App& a) override {
     if (e.type != Event::Click) return false;
-    if (e.key == Key::Ok) { if (a.mode_ == Mode::None) a.home(); else a.open_now_menu(); return true; }
+    if (e.key == Key::Ok) { if (a.mode() == Mode::None) a.home(); else a.now_menu(); return true; }
     return false;
   }
 
@@ -90,7 +88,7 @@ class NowScreen : public Screen {
   void clock(Canvas& c, App& a) {
     time_t t = time(nullptr);
     if (!clock_set()) {
-      c.text(0, 130, a.online_ ? "Setting the clock" : "No network", 20, theme::dim, false, 320, Align::Center);
+      c.text(0, 130, a.online() ? "Setting the clock" : "No network", 20, theme::dim, false, 320, Align::Center);
       return;
     }
     tm m;
@@ -99,15 +97,14 @@ class NowScreen : public Screen {
     static const char* days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
     static const char* months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
     c.text(0, 174, strf("%s, %d %s", days[m.tm_wday % 7], m.tm_mday, months[m.tm_mon % 12]), 19, theme::dim, false, 320, Align::Center);
-    time_t nx = a.snooze_at_;
-    for (auto& al : a.alarms_) { time_t n = al.next(t); if (n && (!nx || n < nx)) nx = n; }
-    if (nx && nx - t < 24 * 3600) {
+    if (time_t nx = a.next_alarm(t)) {
       std::string s = clock_text(nx);
       int w = c.text_width(s, 16, true) + 24, x = 160 - w / 2;
       c.icon(Icon::Alarm, x, 199, 17, theme::accent);
       c.text(x + 24, 213, s, 16, theme::accent, true);
+      if (a.snoozed()) c.text(0, 234, "Power button: alarm off", 14, theme::dim, false, 320, Align::Center);
     }
-    if (a.bat_.low) c.icon(Icon::Battery, 290, 12, 18, theme::bad);
+    if (a.battery_low()) c.icon(Icon::Battery, 290, 12, 18, theme::bad);
   }
   bool moving_ = false;
   std::string key_;

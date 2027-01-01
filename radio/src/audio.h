@@ -43,7 +43,7 @@ class Audio {
   bool waiting() const { return hold_; }
   int xruns() const { return sink_->xruns; }
   int bits() const { return sink_->bits; }
-  // Peak of the last block, 0..32767: lets the alarm notice that it is not being heard.
+  // Peak of the last block, 0..32767, whatever the volume is: lets the alarm notice that it is not being heard.
   int level() const { return sink_->level; }
   const AudioConfig& config() const { return cfg_; }
   std::function<void()> on_jack;
