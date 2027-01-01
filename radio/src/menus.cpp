@@ -151,7 +151,7 @@ void App::open_countries(bool pick, std::function<void(const Country&)> f) {
 }
 
 // ---- Music server ----
-void App::open_page(const std::string& title, std::vector<std::string> cmd) {
+void App::open_page(const std::string& title, std::vector<std::string> cmd, int start) {
   auto s = list(title);
   s->loading = true;
   std::weak_ptr<ListScreen> w = s;
@@ -160,7 +160,7 @@ void App::open_page(const std::string& title, std::vector<std::string> cmd) {
   s->retry = [=, this] {
     async([=, this]() -> std::function<void()> {
       Lms l(ip, port, id);
-      auto p = std::make_shared<SlimPage>(cmd.empty() ? l.home() : cmd[0] == "folder" ? l.home(cmd[1]) : l.page(cmd));
+      auto p = std::make_shared<SlimPage>(cmd.empty() ? l.home() : cmd[0] == "folder" ? l.home(cmd[1]) : l.page(cmd, start));
       return [this, w, p] {
         auto s = w.lock();
         if (!s) return;
@@ -343,16 +343,47 @@ void App::open_now_menu() {
     r.arrow = false;
     s->rows.push_back(r);
   }
+  if (mode_ == Mode::Server) {
+    s->rows.push_back(row(Icon::Queue, tr("Queue"), [this] { open_server_queue(); }));
+    if (NowPlaying n = now(); !device::kTouch && n.has_order) {  // the Touch has buttons for it
+      static const char* const names[] = {"Off", "One song", "All"};
+      Row r = row(Icon::Shuffle, tr("Shuffle"), [this] {
+        NowPlaying n = now();
+        server_.set_order(!n.shuffle, n.repeat);
+        if (auto l = dynamic_cast<ListScreen*>(top())) l->rows[l->sel].check = !n.shuffle;
+      });
+      r.check = n.shuffle != 0;
+      r.arrow = false;
+      s->rows.push_back(r);
+      r = row(Icon::Repeat, tr("Repeat"), [this] {
+        NowPlaying n = now();
+        int next = n.repeat == 0 ? 2 : n.repeat == 2 ? 1 : 0;  // off, all, this song
+        server_.set_order(n.shuffle, next);
+        if (auto l = dynamic_cast<ListScreen*>(top())) l->rows[l->sel].value = tr(names[next]);
+      }, tr(names[std::clamp(n.repeat, 0, 2)]));
+      r.arrow = false;
+      s->rows.push_back(r);
+    }
+  }
   std::string what;
   if (source() && !source()->bookmark(what).empty()) s->rows.push_back(row(Icon::Plus, device::kTouch ? tr("Save on a remote control button") : tr("Save on a preset button"), [this] { open_presets(); }));
 #if SB_TOUCH
   if (mode_ == Mode::Local) s->rows.push_back(row(Icon::Queue, tr("Queue"), [this] { open_queue(); }, strf("%d", (int)local_.player.queue().size())));
 #endif
-  if (mode_ == Mode::Server) s->rows.push_back(row(Icon::Music, tr("Queue"), [this] { open_page(tr("Queue"), {"status", "menu:menu", "useContextMenu:1"}); }));
   if (mode_ == Mode::Blu) s->rows.push_back(row(Icon::Speaker, tr("Choose music"), [this] { open_blu_player(blu_.player); }));
   s->rows.push_back(row(Icon::Moon, tr("Sleep timer"), [this] { open_sleep(); }, sleep_.on() ? strf("%d min", sleep_.minutes_left(mono_ms())) : ""));
   s->select(0);
   push(s);
+}
+// From the present song on, however long the queue is
+void App::open_server_queue() { open_page(tr("Queue"), {"status", "menu:menu", "useContextMenu:1"}, server_.index); }
+// The knob on the playing screen: what comes next from the server, or the other favourites of a station.
+void App::open_next() {
+  if (mode_ == Mode::Server) { open_server_queue(); return; }
+  if (mode_ != Mode::Radio) return;
+  open_local(tr("Favourites"), "favs");
+  auto favs = stations("favs");
+  for (size_t i = 0; i < favs.size(); i++) if (favs[i].url == radio_.station.url) if (auto l = dynamic_cast<ListScreen*>(top())) l->select((int)i);
 }
 void App::open_presets() {
   auto s = list(tr("Save on button"));
@@ -370,7 +401,8 @@ void App::choose(const std::string& title, const std::vector<std::string>& opts,
   for (size_t i = 0; i < opts.size(); i++) {
     Row r;
     r.text = opts[i];
-    r.icon = (int)i == cur ? Icon::Check : Icon::Count;
+    if (device::kTouch) r.icon = (int)i == cur ? Icon::Check : Icon::Count;
+    else r.mark = (int)i == cur;  // on the right, so that all names begin at the same place
     r.ok = [this, f, i] { back(); f((int)i); dirty_ = true; };
     s->rows.push_back(r);
   }
@@ -379,7 +411,7 @@ void App::choose(const std::string& title, const std::vector<std::string>& opts,
 }
 void App::open_sleep() {
   static const int m[] = {0, 15, 30, 45, 60, 90};
-  choose(tr("Sleep timer"), {tr("Off"), tr("15 minutes"), tr("30 minutes"), tr("45 minutes"), tr("1 hour"), tr("1½ hours")}, sleep_.on() ? -1 : 0, [this](int i) { set_sleep(m[i]); show_now(); });
+  choose(sleep_.on() ? strf(tr("Off in %d minutes"), sleep_.minutes_left(mono_ms())) : tr("Sleep timer"), {tr("Off"), tr("15 minutes"), tr("30 minutes"), tr("45 minutes"), tr("1 hour"), tr("1½ hours")}, sleep_.on() ? -1 : 0, [this](int i) { set_sleep(m[i]); show_now(); });
 }
 
 // ---- Alarms ----
@@ -454,12 +486,13 @@ void App::open_alarm(int i) {
     for (int k = 0; k < 5; k++) if (v[k] <= vol) c = k;
     choose(tr("Alarm volume"), {tr("Very quiet"), tr("Quiet"), tr("Medium"), tr("Loud"), tr("Very loud")}, c, [this, change](int k) { st_.seti("alarm_volume", v[k]); change([](AlarmEntry&) {}); });
   }, vol < 30 ? tr("Very quiet") : vol < 40 ? tr("Quiet") : vol < 55 ? tr("Medium") : vol < 70 ? tr("Loud") : tr("Very loud")));
-  Row del = row(Icon::Delete, tr("Delete this alarm"), [this, i] {
-    clock_.list.erase(clock_.list.begin() + i);
-    save_alarms();
-    stack_.pop_back();
-    stack_.pop_back();
-    open_alarms();
+  Row del = row(Icon::Delete, tr("Delete this alarm"), [this, i, a] {
+    push(std::make_shared<NoteScreen>(tr("Delete this alarm"), hhmm(a.minutes) + ", " + lower(tr(kRepeat[a.repeat & 3])), Icon::Alarm, [this, i] {
+      clock_.list.erase(clock_.list.begin() + i);
+      save_alarms();
+      for (int k = 0; k < 3; k++) stack_.pop_back();  // the question, the alarm and the old list
+      open_alarms();
+    }, tr("Delete")));
   });
   del.arrow = false;
   s->rows.push_back(del);
@@ -468,49 +501,89 @@ void App::open_alarm(int i) {
 }
 
 // ---- Settings ----
-void App::open_settings() {
-  auto s = list(tr("Settings"));
-  std::string net = cfg_.hardware ? wifi_.current() : "";
-  s->rows.push_back(row(Icon::Wifi, tr("Network"), [this] { open_wifi(); }, net.empty() ? (online_ ? tr("Cable") : tr("Not connected")) : net));
+// The Radio groups the settings by what they are about. The Touch has room for all of them in one list.
+void App::open_settings(Settings g) {
+  static const char* const kTitle[] = {"Settings", "Playback", "Standby", "Display", "System"};
+  auto s = list(tr(kTitle[(int)g]));
+  auto in = [g](Settings x) { return device::kTouch || g == x; };
+  // After a change the list is drawn again, with the same line chosen
+  auto again = [this, g](int at) {
+    open_settings(g);
+    if (auto l = dynamic_cast<ListScreen*>(top())) l->select(at);
+  };
+  if (!device::kTouch && g == Settings::All) {
+    s->rows.push_back(row(Icon::Play, tr("Playback"), [this] { open_settings(Settings::Playback); }));
+    s->rows.push_back(row(Icon::Moon, tr("Standby"), [this] { open_settings(Settings::Standby); }));
+    s->rows.push_back(row(Icon::Picture, tr("Display"), [this] { open_settings(Settings::Display); }));
+  }
+  if (g == Settings::All) {
+    std::string net = cfg_.hardware ? wifi_.current() : "";
+    s->rows.push_back(row(Icon::Wifi, tr("Network"), [this] { open_wifi(); }, net.empty() ? (online_ ? tr("Cable") : tr("Not connected")) : net));
+    s->rows.back().slide = true;
+  }
+  if (!device::kTouch && g == Settings::All) s->rows.push_back(row(Icon::Gear, tr("System"), [this] { open_settings(Settings::System); }));
 #if SB_TOUCH
   s->rows.push_back(row(Icon::Speaker, tr("Sound"), [this] { open_sound(); }, usb_output(audio_.sink())));
 #endif
-  if (!device::kTouch) {  // shortcut: the Touch's own screens are not translated yet, show this when they are
+#if !SB_TOUCH
+  if (g == Settings::Standby) {
+    s->rows.push_back(row(Icon::Moon, tr("Sleep timer"), [this] { open_sleep(); }, sleep_.on() ? strf("%d min", sleep_.minutes_left(mono_ms())) : tr("Off")));
+    time_t next = next_alarm(time(nullptr));
+    tm m{};
+    if (next) localtime_r(&next, &m);
+    s->rows.push_back(row(Icon::Alarm, tr("Alarm"), [this] { open_alarms(); }, next ? hhmm(m.tm_hour * 60 + m.tm_min) : tr("Off")));
+  }
+#endif
+  if (in(Settings::Display)) s->rows.push_back(row(Icon::Flame, tr("Brightness"), [this] { open_brightness(); }));
+  if (g == Settings::Display) {  // shortcut: the Touch's own screens are not translated yet, show this when they are
+    int at = (int)s->rows.size();
     std::string lang = st_.get("lang", "en"), ln;
     std::vector<std::string> names;
     int cur = 0;
     for (auto& l : languages()) { if (lang == l.code) { cur = (int)names.size(); ln = l.name; } names.push_back(l.name); }
-    s->rows.push_back(row(Icon::Globe, tr("Language"), [this, names, cur] {
-      choose(tr("Language"), names, cur, [this](int i) {
+    s->rows.push_back(row(Icon::Globe, tr("Language"), [this, names, cur, again, at] {
+      choose(tr("Language"), names, cur, [this, again, at](int i) {
         st_.set("lang", languages()[i].code);
         set_language(languages()[i].code);
         home();
         open_settings();
+        again(at);
       });
     }, ln));
   }
-  s->rows.push_back(row(Icon::Flame, tr("Brightness"), [this] { open_brightness(); }));
-  std::string cc = st_.get("country"), cn;
-  for (auto& c : countries()) if (cc == c.code) cn = tr(c.name);
-  s->rows.push_back(row(Icon::Globe, tr("Country and time"), [this] {
-    open_countries(true, [this](const Country& c) { st_.set("country", c.code); set_zone(c.tz); back(); std::string code = c.code; if (code == "US" || code == "CA" || code == "AU" || code == "BR") open_zone(code); });
-  }, cn));
-  s->rows.push_back(row(Icon::Tag, tr("Name"), [this] {
-    push(std::make_shared<TextScreen>(strf(tr("Name of this %s"), device::kShort), true, name(), [this](std::string t) {
-      t = trim(t);
-      if (t.empty()) return;
-      st_.set("name", t);
-      server_.rename(t);
-      // AirPlay and BluOS announce the name when they start.
-      if (st_.geti("airplay", 1)) air_.enable(true);
-      back();
-      back();
-      open_settings();
-      toast(tr("The new name is ") + t, Icon::Check);
-    }));
-  }, name()));
-  s->rows.push_back(row(Icon::Music, tr("Music server"), [this] { open_servers(); }, server_.known() ? server_.label() : ""));
-  if (air_.available()) {
+  if (in(Settings::System)) {
+    std::string cc = st_.get("country"), cn;
+    for (auto& c : countries()) if (cc == c.code) cn = tr(c.name);
+    s->rows.push_back(row(Icon::Globe, tr("Country and time"), [this] {
+      open_countries(true, [this](const Country& c) { st_.set("country", c.code); set_zone(c.tz); back(); std::string code = c.code; if (code == "US" || code == "CA" || code == "AU" || code == "BR") open_zone(code); });
+    }, cn));
+    int at = (int)s->rows.size();
+    s->rows.push_back(row(Icon::Tag, tr("Name"), [this, again, at] {
+      push(std::make_shared<TextScreen>(strf(tr("Name of this %s"), device::kShort), true, name(), [this, again, at](std::string t) {
+        t = trim(t);
+        if (t.empty()) return;
+        st_.set("name", t);
+        server_.rename(t);
+        // AirPlay and BluOS announce the name when they start.
+        if (st_.geti("airplay", 1)) air_.enable(true);
+        back();
+        back();
+        again(at);
+        toast(tr("The new name is ") + t, Icon::Check);
+      }));
+    }, name()));
+  }
+  if (g == Settings::Playback) {  // the Touch has room for the format
+    Row r;
+    r.icon = Icon::Disc; r.text = tr("Show the audio format"); r.check = st_.geti("format", 0);
+    r.ok = [this] {
+      int on = !st_.geti("format", 0);
+      st_.seti("format", on);
+      if (auto l = dynamic_cast<ListScreen*>(top())) l->rows[l->sel].check = on;
+    };
+    s->rows.push_back(r);
+  }
+  if (in(Settings::Playback) && air_.available()) {
     Row r;
     r.icon = Icon::AirPlay; r.text = "AirPlay"; r.check = st_.geti("airplay", 1);
     r.ok = [this] {
@@ -521,7 +594,8 @@ void App::open_settings() {
     };
     s->rows.push_back(r);
   }
-  s->rows.push_back(row(Icon::Info, tr("About"), [this] { open_about(); }));
+  if (in(Settings::Playback)) s->rows.push_back(row(Icon::Music, tr("Music server"), [this] { open_servers(); }, server_.known() ? server_.label() : ""));
+  if (in(Settings::System)) s->rows.push_back(row(Icon::Info, tr("About"), [this] { open_about(); }));
   s->select(0);
   push(s);
 }
@@ -572,9 +646,11 @@ void App::open_about() {
   });
   s->rows.push_back(o);
   Row r = row(Icon::Bolt, tr("Restart"), [this] {
-    push(std::make_shared<NoteScreen>(tr("Restart"), tr("One moment"), Icon::Bolt));
-    st_.flush();
-    ordered([] { run_program({"/sbin/reboot"}, 10000); });
+    push(std::make_shared<NoteScreen>(tr("Restart"), tr("The music stops until it is back."), Icon::Bolt, [this] {
+      push(std::make_shared<NoteScreen>(tr("Restart"), tr("One moment"), Icon::Bolt));
+      st_.flush();
+      ordered([] { run_program({"/sbin/reboot"}, 10000); });
+    }, tr("Restart")));
   });
   r.arrow = false;
   s->rows.push_back(r);

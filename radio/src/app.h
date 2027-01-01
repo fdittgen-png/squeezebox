@@ -74,13 +74,14 @@ class App {
   void show_now();
   void refresh_home();  // the home screen lists only what is there right now
   void toast(const std::string& s, Icon i = Icon::Info);
-  void draw_bar(Canvas& c, const std::string& title);
+  void draw_bar(Canvas& c, const std::string& title, Icon icon = Icon::Count, const std::string& logo = "");
   const Image* image(const std::string& url, int size);  // null until loaded
   // While it rings the alarm lies on top of everything, whatever happens to the screens below.
   std::shared_ptr<Screen> top_screen() const { return clock_.ringing() ? ring_ : stack_.empty() ? nullptr : stack_.back(); }
   Screen* top() const { return top_screen().get(); }
   void redraw() { dirty_ = true; }
   void now_menu() { open_now_menu(); }
+  ServerSource& server() { return server_; }
   int64_t last_input() const { return last_input_; }
   Canvas& canvas() { return cv_; }
   void render();
@@ -195,19 +196,22 @@ class App {
   void open_radio();
   void open_stations(const std::string& title, std::function<std::vector<Station>(std::string*)> load);
   Row station_row(const Station& s);
+  void open_server_queue();
+  void open_next();
   void open_local(const std::string& title, const std::string& key);
   void open_search();
   void open_genres();
   void open_countries(bool pick, std::function<void(const Country&)> f);
   void open_server();
-  void open_page(const std::string& title, std::vector<std::string> cmd);  // no command: the top menu; "folder", ID: a part of it
+  void open_page(const std::string& title, std::vector<std::string> cmd, int start = 0);  // no command: the top menu; "folder", ID: a part of it
   void fill_page(const std::shared_ptr<ListScreen>& s, const std::shared_ptr<SlimPage>& p);
   void use_item(const std::shared_ptr<SlimPage>& p, size_t i, const std::string& verb);
   void open_blu();
   void open_blu_player(const BluPlayer& p);
   void open_blu_list(const BluPlayer& p, const std::string& title, std::function<BluPage(BluClient&)> load);
   void fill_blu(const std::shared_ptr<ListScreen>& s, const BluPlayer& p, const BluPage& g);
-  void open_settings();
+  enum class Settings { All, Playback, Standby, Display, System };
+  void open_settings(Settings g = Settings::All);
   void open_wifi(std::function<void()> after = nullptr);
   void open_alarms();
   void open_alarm(int i);

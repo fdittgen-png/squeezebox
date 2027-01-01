@@ -60,17 +60,29 @@ void ListScreen::draw(Canvas& c, App& a) {
       c.circle(right + (r.check ? 24 : 10), y + 20, 7, r.check && on ? theme::accent : theme::text);
       right -= 8;
     }
-    if (!r.value.empty()) { int w = std::min(120, c.text_width(r.value, 15)); right -= w; c.text(right, y + 26, r.value, 15, sub, false, w); right -= 8; }
+    if (r.mark) { right -= 24; c.icon(Icon::Check, right, y + 9, 23, on ? fg : theme::accent); right -= 6; }
+    if (r.slide && c.text_width(r.value, 15) > 122) {
+      right -= 122;
+      if (on) sliding_ |= c.marquee(right, y + 26, r.value, 15, sub, false, 122, mono_ms() - sel_time_, Align::Left);
+      else c.text(right, y + 26, r.value, 15, sub, false, 122);
+      right -= 8;
+    } else if (!r.value.empty()) { 
+      // The name of the row comes first; the value gets what is left
+      int w = std::min(std::clamp(right - x - 10 - c.text_width(r.text, 18, on), 50, 170), c.text_width(r.value, 15));
+      right -= w;
+      c.text(right, y + 26, r.value, 15, sub, false, w);
+      right -= 8;
+    }
     int w = right - x;
-    int base = r.sub.empty() ? y + 27 : y + 20;
+    int base = r.sub.empty() ? y + 27 : y + 19;
     if (on) sliding_ |= c.marquee(x, base, r.text, 18, fg, true, w, mono_ms() - sel_time_, Align::Left);
     else c.text(x, base, r.text, 18, fg, false, w);
-    if (!r.sub.empty()) c.text(x, y + 35, r.sub, 13, sub, false, w);
+    if (!r.sub.empty()) c.text(x, y + 35, r.sub, 14, sub, false, w);
   }
   int n = (int)rows.size();
   if (n > kRows) {
     int h = std::max(18, kRows * kRow * kRows / n), y = kBar + (kRows * kRow - h) * top / (n - kRows);
-    c.round_rect(314, y, 3, h, 1, theme::faint);
+    c.round_rect(313, y, 4, h, 2, theme::dim);
   }
 }
 bool ListScreen::event(const Event& e, App& a) {

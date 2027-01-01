@@ -36,7 +36,7 @@ problem if you do not trust everybody in your network. In that case set another 
 
 ## Going back
 
-- **For a moment:** Settings, About, Original software. It runs until the device is restarted.
+- **For a moment:** Settings, About (on the Radio: Settings, System, About), Original software. It runs until the device is restarted.
 - **For good:** *Back to the original software* in the setup app.
 - **When the new program does not start:** after three failures in a row the original software starts by itself.
 - **When nothing starts, previous firmware:** disconnect the power and any battery, hold a button, connect the power and

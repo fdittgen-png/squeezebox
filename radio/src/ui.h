@@ -17,6 +17,8 @@ struct Row {
   std::string value;              // small text on the right
   int check = -1;                 // -1 none, 0/1
   bool arrow = false, heading = false;
+  bool mark = false;              // Radio: the present choice, a tick on the right
+  bool slide = false;             // Radio: the value begins at a fixed place and slides when it is too long
   std::function<void()> ok, play, add;
   std::string add_text;           // Touch: what `add` does, in words
   std::vector<Action> acts;       // Touch: further things to do with it

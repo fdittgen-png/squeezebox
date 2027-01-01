@@ -397,7 +397,7 @@ void App::render() {
     if (v > 0) cv_.round_rect(68, 198, std::max(8, 172 * v / 100), 8, 4, m ? theme::faint : theme::accent);
     cv_.text(244, 210, std::to_string(std::max(0, v)), 20, theme::text, true, 46, Align::Right);
   } else if (toast_until_ > now) {
-    auto l = cv_.wrap(toast_, 16, true, 220, 2);
+    auto l = cv_.wrap(toast_, 16, true, 220, 3);
     int h = 20 + 20 * (int)l.size();
     cv_.round_rect(16, 230 - h, 288, h, 12, theme::panel);
     cv_.icon(toast_icon_, 28, 230 - h / 2 - 12, 24, theme::accent);
@@ -455,7 +455,9 @@ void App::input(const Event& e0) {
   if (e.type == Event::Click && e.key == Key::Mute) { set_mute(!level().mute); return; }
   if (top() && top()->event(e, *this)) return;
   if (transport(e)) return;
-  if (e.type == Event::Turn) back();
+  if (e.type != Event::Turn) return;
+  if (!device::kTouch && top() && top()->is_now()) open_next();
+  else back();
 }
 bool App::transport(const Event& e) {
   if (e.key >= Key::Preset1 && e.key <= Key::Preset6) {
@@ -466,6 +468,7 @@ bool App::transport(const Event& e) {
   }
   if (e.type == Event::Hold && e.key == Key::Pause) { stop(); return true; }
   if (e.type == Event::Hold && e.key == Key::Back) { home(); return true; }
+  if (e.type == Event::Hold && (e.key == Key::Next || e.key == Key::Prev)) return source() && source()->hold_skip(e.key == Key::Next);
   if (e.type != Event::Click) return false;
   switch (e.key) {
     case Key::Back: case Key::Left: back(); return true;

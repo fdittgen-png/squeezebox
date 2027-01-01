@@ -23,9 +23,13 @@ constexpr int kModes = 7;
 struct NowPlaying {
   Mode mode = Mode::None;
   bool playing = false, waiting = false;
-  std::string title, line2, line3, source, quality, image, error;
+  std::string title, line2, line3, source, logo, quality, image, error;  // logo: address of the picture of the source
   int secs = 0, total = 0;
   bool can_skip = false, can_seek = false;
+  bool has_order = false;                         // the music server, with more than one song in the queue
+  int back = 0, forward = 0;                      // seconds the buttons jump within a podcast; 0: they change the song
+  int jumped = 0;                                 // seconds, shown for a moment after a jump
+  int shuffle = 0, repeat = 0;                    // as the server counts: shuffle 1 songs, 2 albums; repeat 1 this song, 2 all
 };
 struct Level { int volume = 0; bool mute = false; };
 
@@ -39,6 +43,7 @@ class Source {
   virtual void leave() {}                         // another source takes over: be silent
   virtual void tick() {}                          // five times a second while chosen
   virtual void skip(bool next) = 0;
+  virtual bool hold_skip(bool next) { (void)next; return false; }  // the same button held; false: nothing to do
   virtual void seek(int seconds) { (void)seconds; }
   virtual bool resumes() { return false; }        // plays right now, and can go on after switching off and on
   // Presets. What brings back that which is playing, empty when nothing can; its name; and back again.
@@ -92,7 +97,8 @@ class ServerSource : public Source {
   void toggle() override;
   void stop() override { cmd({"stop"}); }
   void leave() override;
-  void skip(bool next) override { cmd({"button", next ? "jump_fwd" : "jump_rew"}); }
+  void skip(bool next) override;
+  bool hold_skip(bool next) override;             // another episode, where a press only jumps
   void seek(int s) override;
   std::string bookmark(std::string& name) override;
   void recall(const std::string& b) override;
@@ -109,11 +115,13 @@ class ServerSource : public Source {
   void rename(const std::string& n) { if (slim_) slim_->set_name(n); }
   void cmd(std::vector<std::string> c);           // nothing happens without a server
   void favourite();                               // keeps what is playing
+  void set_order(int shuffle, int repeat);
   void take();                                    // the user chose something there
   bool known() const { return !ip.empty(); }
   std::string label() const { return name.empty() ? tr("Music server") : name; }
   std::string ip, name, url;                      // url: of what is playing
   int port = 9000;
+  int index = 0;                                  // place of what is playing in the queue
  private:
   void poll();
   bool lost() const;
@@ -121,6 +129,8 @@ class ServerSource : public Source {
   NowPlaying state_;
   int64_t at_ = 0, find_at_ = 0;                  // at: of the last question, 0 to ask again soon
   int64_t since_ = 0;                             // when state_.secs was right
+  int64_t jump_until_ = 0;                        // until then our place counts, not the server's: it jumps a little later
+  int jumped_ = 0;
   int missed_ = 0;                                // answers in a row that did not come
   bool busy_ = false, finding_ = false;
   std::atomic<int64_t> block_{0};
