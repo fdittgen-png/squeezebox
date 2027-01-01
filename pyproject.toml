@@ -24,6 +24,10 @@ dev = [
 [project.scripts]
 squeezebox-tools = "tools.__main__:main"
 
+[tool.setuptools.packages.find]
+include = ["tools", "tools.*"]
+namespaces = false
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
