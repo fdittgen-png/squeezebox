@@ -1,4 +1,5 @@
 // The program as a whole, without a display and buttons: what a person does and what comes of it.
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <sys/resource.h>
@@ -469,6 +470,100 @@ void large_pictures() {
   CHECK(!Image::decode(bmp(most + 4, most), 120));
 }
 #if !SB_TOUCH
+// Opens the row with this text on the list shown.
+void open_row(Bench& b, const char* text) {
+  auto l = dynamic_cast<ListScreen*>(b.a->top());
+  for (size_t i = 0; l && i < l->rows.size(); i++) if (l->rows[i].text == text) { l->select((int)i); b.click(Key::Ok); return; }
+  CHECK(!"no such row");
+}
+// Equaliser: Settings > Equaliser. Turn sets the level of the chosen point, Ok or Right takes the next one, and the
+// spectrum is watched exactly while the screen is the one shown.
+void equaliser() {
+  Bench b(Bench::Set{{"bass", "4"}, {"mid", "-2"}});
+  App& a = *b.a;
+  auto list = [&] { return dynamic_cast<ListScreen*>(a.top()); };
+  auto turn = [&](int d) { a.input({Event::Turn, Key::None, d}); };
+  Sink& s = a.audio().sink();
+  CHECK(s.bass == 4 && s.mid == -2 && s.treble == 0);  // read at the start
+  b.click(Key::Home);
+  open_row(b, "Settings");
+  open_row(b, "Playback");
+  bool sound = false;
+  for (auto& r : list()->rows) sound |= r.text == "Sound";
+  CHECK(!sound && std::count_if(list()->rows.begin(), list()->rows.end(), [](const Row& r) { return r.text == "Equaliser"; }) == 1);
+  open_row(b, "Equaliser");
+  CHECK(list() == nullptr);  // a screen of its own
+  CHECK(s.watch_spectrum);
+  turn(1);  // bass: 4 to 5, heard and stored at once
+  CHECK(s.bass == 5 && a.store().geti("bass", 0) == 5);
+  for (int i = 0; i < 9; i++) turn(1);
+  CHECK(s.bass == 6 && a.store().geti("bass", 0) == 6);  // clamped at +6
+  turn(-1);
+  turn(-1);  // one step per event
+  CHECK(s.bass == 4);
+  b.click(Key::Ok);  // the mids
+  CHECK(s.mid == -2 && s.bass == 4);
+  turn(-1);
+  CHECK(s.mid == -3 && a.store().geti("mid", 0) == -3);
+  for (int i = 0; i < 9; i++) turn(-1);
+  CHECK(s.mid == -6 && a.store().geti("mid", 0) == -6);  // clamped at -6
+  b.click(Key::Right);  // the treble
+  for (int i = 0; i < 3; i++) turn(1);
+  CHECK(s.treble == 3 && a.store().geti("treble", 0) == 3 && s.mid == -6);
+  b.click(Key::Ok);  // after the treble comes the bass
+  turn(-1);
+  CHECK(s.bass == 3 && s.treble == 3);
+  // Watched exactly while shown: Back, Home, the now-playing screen and power off all take it away
+  b.click(Key::Back);
+  CHECK(!s.watch_spectrum && list() && list()->title == "Playback");
+  open_row(b, "Equaliser");
+  CHECK(s.watch_spectrum);
+  b.click(Key::Home);
+  CHECK(!s.watch_spectrum && list());
+  open_row(b, "Settings");
+  open_row(b, "Playback");
+  open_row(b, "Equaliser");
+  CHECK(s.watch_spectrum);
+  b.click(Key::NowPlaying);
+  CHECK(!s.watch_spectrum && a.top()->is_now());
+  b.click(Key::Back);
+  CHECK(s.watch_spectrum && list() == nullptr);  // back on the equaliser
+  b.click(Key::Power);
+  CHECK(!a.power() && !s.watch_spectrum);
+  b.click(Key::Power);
+  CHECK(a.power() && !s.watch_spectrum && list());
+  // The screen's words fit their places, in English and in French
+  Canvas c;
+  CHECK(c.load_fonts(TEST_DATA "/../../assets/fonts"));
+  for (const char* lang : {"en", "fr"}) {
+    set_language(lang);
+    CHECK(c.text_width(tr("Turn: level   Press: next point"), 14) <= 296);
+    for (const char* name : {"Bass", "Mids", "Treble"}) CHECK(c.text_width(tr(name), 14) <= 92);
+  }
+  set_language("fr");
+  CHECK_EQ(std::string(tr("Equaliser")), std::string("Égaliseur"));
+  CHECK_EQ(std::string(tr("Mids")), std::string("Médiums"));
+  CHECK_EQ(std::string(tr("Turn: level   Press: next point")), std::string("Tourner : niveau   Appui : point suivant"));
+  set_language("en");
+}
+// The spectrum shows what plays while the screen is up.
+void equaliser_plays() {
+  TestServer t([](const std::string&, const std::string&) { return live(); });
+  Bench b(Bench::Set{{"last", station(t, "Abend")}});
+  App& a = *b.a;
+  b.click(Key::Play);
+  CHECK(b.until([&] { return b.playing(); }, 5000));
+  b.click(Key::Home);
+  open_row(b, "Settings");
+  open_row(b, "Playback");
+  open_row(b, "Equaliser");
+  b.run(1500);
+  std::vector<uint8_t> v(dsp::Spectrum::kBars);
+  a.audio().sink().spectrum.bars(v.data(), 44100);
+  CHECK(*std::max_element(v.begin(), v.end()) > 20);
+}
+#endif
+#if !SB_TOUCH
 // The clock faces: six, each its own picture of the same time, each with what the clock shows.
 ClockInfo at(int h, int mi, bool alarm) {
   ClockInfo i;
@@ -713,6 +808,10 @@ void test_app() {
 #endif
   podcast_jump();
   server_position();
+#if !SB_TOUCH
+  equaliser();
+  equaliser_plays();
+#endif
 #if !SB_TOUCH
   faces_draw();
   clock_knob();

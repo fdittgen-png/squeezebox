@@ -39,6 +39,7 @@ class Audio {
   bool line_in() const { return sink_->line_in; }
   int rate_for(int in_rate) const { return sink_->rate_for(in_rate); }
   Sink& sink() { return *sink_; }
+  int out_rate() const { return out_rate_; }  // of the output, 0 when it is closed
   int underruns() const { return dry_; }  // times the queue ran empty in the middle of a stream
   bool waiting() const { return hold_; }
   int xruns() const { return sink_->xruns; }
@@ -74,8 +75,8 @@ class Audio {
   int64_t start_at_ = 0;
   int shift_ = 0;               // frames
 
-  // audio thread only
-  int out_rate_ = 0;
+  // audio thread only, except out_rate_, which the screens read
+  std::atomic<int> out_rate_{0};
   std::vector<int32_t> tmp_;
   std::atomic<int> delay_{0};
 };

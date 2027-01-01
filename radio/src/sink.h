@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "dsp.h"
 #include "util.h"
 
 struct AudioConfig {
@@ -33,6 +34,9 @@ class Sink {
   virtual void watch(std::atomic<bool>& stop) = 0;  // runs in its own thread, calls on_change
 
   std::atomic<int> volume{30}, track_db{0};    // track_db in 1/100 dB
+  std::atomic<int> bass{0}, mid{0}, treble{0}; // dB, Radio only
+  std::atomic<bool> watch_spectrum{false};     // the equaliser is shown: the Radio feeds the spectrum
+  dsp::Spectrum spectrum;
   std::atomic<bool> mute{false}, headphones{false}, line_in{false};
   std::atomic<int> level{0}, xruns{0}, bits{24};
   std::function<void()> on_change;             // a plug went in or out

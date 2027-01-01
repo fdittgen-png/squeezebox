@@ -58,6 +58,9 @@ App::App(const AppConfig& c) : cfg_(c), st_(c.data + "/settings"), audio_(c.audi
   if (!cv_.load_fonts(cfg_.share + "/fonts")) logf("ui: fonts missing in %s", cfg_.share.c_str());
   last_input_ = mono_ms();
   clock_.load(st_.get("alarms"));
+  audio_.sink().bass = st_.geti("bass", 0);
+  audio_.sink().mid = st_.geti("mid", 0);
+  audio_.sink().treble = st_.geti("treble", 0);
   ring_ = make_ring_screen();
   online_ = network();
 #if SB_TOUCH
@@ -381,6 +384,7 @@ const Image* App::image(const std::string& url, int size) {
   return nullptr;
 }
 void App::render() {
+  audio_.sink().watch_spectrum = power_ && top() && top()->watches_spectrum();  // only while the equaliser is the screen shown
   cv_.no_clip();
   cv_.clear(theme::bg);
 #if SB_TOUCH

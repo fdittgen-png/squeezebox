@@ -36,6 +36,7 @@ class RadioSink : public Sink {
     }
     spk_.init(rate);
     hp_lim_.init(rate, 2);
+    tone_.init(rate);
     apply_volume(true);
     if (cfg_.wav.empty()) mix_.set_enum("Endpoint", out_hp_ ? "Headphone" : "Speaker");
     return true;
@@ -50,6 +51,7 @@ class RadioSink : public Sink {
     out_.drop();
     spk_.reset();
     hp_lim_.reset();
+    tone_.reset();
     gain_.jump(0);
   }
   int delay() override { return wav_ ? 0 : out_.delay(); }
@@ -59,6 +61,9 @@ class RadioSink : public Sink {
     apply_volume(false);
     measure(lr, frames);
     gain_.run(lr, frames, 2);
+    tone_.set(bass, mid, treble);
+    tone_.run(lr, frames);
+    if (watch_spectrum) spectrum.feed(lr, frames);
     if (out_hp_) hp_lim_.run(lr, frames);
     else spk_.run(lr, frames);
     if (bits == 24) dsp::to_s24(lr, lr, frames * 2);
@@ -134,6 +139,7 @@ class RadioSink : public Sink {
   dsp::Gain gain_;
   dsp::Limiter hp_lim_;
   dsp::Speaker spk_;
+  dsp::Tone tone_;
   dsp::To16 to16_;
 };
 }  // namespace

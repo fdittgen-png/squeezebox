@@ -33,5 +33,13 @@ The original coefficients are fixed for 44.1 kHz, so at 48 kHz everything sits 9
 for each rate. Instead of clipping, a look-ahead limiter per driver catches peaks. Headphones get stereo without
 any of this.
 
+**Equaliser.** Settings > Playback > Equaliser on the Radio: bass (shelf at 200 Hz), mids (peak at 900 Hz, Q 0.7) and treble
+(shelf at 4 kHz), each in 1 dB steps from -6 to +6 dB. The filters sit before the loudspeaker processing and the
+limiter, so the crossover still keeps bass away from the tweeter. With all three at 0 the samples pass unchanged and
+the filters are not run. A change fades from the old filter to the new one over 512 frames, so the level does not
+click. The screen draws the spectrum of what plays (an integer FFT of the last 512 frames, only while the screen is
+shown) and the curve of the three filters, which is worked out from the same coefficients. Each stream start and
+each drop starts with clean state.
+
 **AirPlay.** The sender's clock is not the converter's. The queue is kept level by stretching single blocks by one
 sample, spread over the block.

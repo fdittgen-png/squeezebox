@@ -32,6 +32,7 @@ class Screen {
   virtual bool animated() { return false; }        // wants to be redrawn all the time
   virtual bool keep() { return false; }            // do not leave this screen after a while without input
   virtual bool is_now() { return false; }
+  virtual bool watches_spectrum() { return false; }  // the equaliser: the Radio feeds the spectrum while it is shown
   int64_t shown = 0;
 };
 

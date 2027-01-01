@@ -6,6 +6,7 @@
 #include "process.h"
 #if !SB_TOUCH
 #include "clock_radio.h"
+#include "eq_radio.h"
 #endif
 #if SB_TOUCH
 #include "sink_touch.h"
@@ -562,6 +563,7 @@ void App::open_settings(Settings g) {
   s->rows.push_back(row(Icon::Speaker, tr("Sound"), [this] { open_sound(); }, usb_output(audio_.sink())));
 #endif
 #if !SB_TOUCH
+  if (g == Settings::Playback) s->rows.push_back(row(Icon::Speaker, tr("Equaliser"), [this] { push(make_eq_screen(*this)); }));
   if (g == Settings::Standby) {
     int at = (int)s->rows.size();
     std::string cur = st_.get("clock_face", "digital"), cn;

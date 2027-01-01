@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstring>
 
 namespace dsp {
@@ -20,6 +21,16 @@ Coef lowpass(double f, double q, double fs) {
 Coef peak(double f, double q, double db, double fs) {
   double w = 2 * M_PI * f / fs, a = sin(w) / (2 * q), c = cos(w), A = pow(10, db / 40);
   return make(1 + a * A, -2 * c, 1 - a * A, 1 + a / A, -2 * c, 1 - a / A);
+}
+Coef low_shelf(double f, double db, double fs) {
+  double w = 2 * M_PI * f / fs, c = cos(w), A = pow(10, db / 40), al = sin(w) / sqrt(2), r = 2 * sqrt(A) * al;
+  return make(A * ((A + 1) - (A - 1) * c + r), 2 * A * ((A - 1) - (A + 1) * c), A * ((A + 1) - (A - 1) * c - r),
+              (A + 1) + (A - 1) * c + r, -2 * ((A - 1) + (A + 1) * c), (A + 1) + (A - 1) * c - r);
+}
+Coef high_shelf(double f, double db, double fs) {
+  double w = 2 * M_PI * f / fs, c = cos(w), A = pow(10, db / 40), al = sin(w) / sqrt(2), r = 2 * sqrt(A) * al;
+  return make(A * ((A + 1) + (A - 1) * c + r), -2 * A * ((A - 1) + (A + 1) * c), A * ((A + 1) + (A - 1) * c - r),
+              (A + 1) - (A - 1) * c + r, 2 * ((A - 1) - (A + 1) * c), (A + 1) - (A - 1) * c - r);
 }
 Coef negate(Coef c) { return {-c.b0, -c.b1, -c.b2, c.a1, c.a2}; }
 
@@ -123,6 +134,75 @@ void Speaker::run(int32_t* lr, int n) {
   for (int i = 0; i < n; i++) { lr[2 * i] = t[i]; lr[2 * i + 1] = w[i]; }
 }
 
+static const Coef kFlat{1 << 28, 0, 0, 0, 0};
+constexpr int kFade = 512, kChunk = 512;
+// The filter for a band (0 bass, 1 mid, 2 treble) at a level in dB. Flat at 0.
+static Coef band_coef(int band, int db, double rate) {
+  if (!db) return kFlat;
+  return band == 0 ? low_shelf(200, db, rate) : band == 1 ? peak(900, 0.7, db, rate) : high_shelf(4000, db, rate);
+}
+static int clamp_db(int db) { return std::max(-Tone::kMax, std::min(Tone::kMax, db)); }
+void Tone::init(double fs) {
+  rate_ = fs;
+  for (auto& b : band_) b = Band();
+}
+void Tone::Band::set(Coef c, int db_now) {
+  db = db_now;
+  for (int ch = 0; ch < 2; ch++) { old[ch] = cur[ch]; cur[ch].c = c; }
+  fade = kFade;
+}
+void Tone::set(int bass, int mid, int treble) {
+  int v[3] = {bass, mid, treble};
+  for (int i = 0; i < 3; i++) {
+    int db = clamp_db(v[i]);
+    if (db != band_[i].db) band_[i].set(band_coef(i, db, rate_), db);
+  }
+}
+void Tone::reset() {
+  for (auto& b : band_) {
+    for (int ch = 0; ch < 2; ch++) { b.cur[ch].reset(); b.old[ch].reset(); }
+    b.fade = 0;
+  }
+}
+void Tone::Band::run(int32_t* x, int n, int ch) {
+  if (!fade) { if (db) cur[ch].run(x, n); return; }
+  int32_t o[kChunk];
+  memcpy(o, x, sizeof(int32_t) * n);
+  old[ch].run(o, n);
+  cur[ch].run(x, n);
+  for (int i = 0; i < n; i++) {
+    int64_t w = std::min(kFade, kFade - fade + i + 1);
+    x[i] = o[i] + (int32_t)(((int64_t)(x[i] - o[i]) * w) / kFade);
+  }
+}
+void Tone::run(int32_t* lr, int frames) {
+  bool on = false;
+  for (auto& b : band_) on |= b.on();
+  if (!on) return;
+  for (int f = 0; f < frames; f += kChunk) {
+    int n = std::min(kChunk, frames - f);
+    for (int ch = 0; ch < 2; ch++) {
+      int32_t t[kChunk];
+      for (int i = 0; i < n; i++) t[i] = lr[2 * (f + i) + ch];
+      for (auto& b : band_) b.run(t, n, ch);
+      for (int i = 0; i < n; i++) lr[2 * (f + i) + ch] = t[i];
+    }
+    for (auto& b : band_) b.step(n);
+  }
+}
+double tone_db(double f, int bass, int mid, int treble, double rate) {
+  int v[3] = {bass, mid, treble};
+  std::complex<double> z = std::polar(1.0, -2 * M_PI * f / rate);
+  const double k = 1.0 / (1 << 28);
+  double db = 0;
+  for (int i = 0; i < 3; i++) {
+    Coef c = band_coef(i, clamp_db(v[i]), rate);
+    std::complex<double> num = c.b0 * k + c.b1 * k * z + c.b2 * k * z * z, den = 1.0 - c.a1 * k * z - c.a2 * k * z * z;
+    db += 20 * log10(std::abs(num) / std::abs(den));
+  }
+  return db;
+}
+
 void Gain::run(int32_t* x, int frames, int ch) {
   if (now_ == target_) {
     if (now_ == 1 << 28) return;
@@ -214,6 +294,93 @@ void To16::run(const int32_t* in, int16_t* out, int n) {
     d -= (int32_t)(r_ >> (32 - sh));
     int32_t v = (*in++ + d + (1 << (sh - 1))) >> sh;
     *out++ = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+  }
+}
+// The spectrum: a Hann window, a radix 2 FFT of 512 points in integers, and the bands on a log scale.
+namespace {
+constexpr int kN = 512;
+// Made once: the window and twiddles in Q15 and Q30, the bit reversal, and the band edges in Hz.
+struct Tables {
+  int32_t win[kN], cs[kN / 2], sn[kN / 2];
+  uint16_t rev[kN];
+  int64_t edge[Spectrum::kBars + 1];
+  Tables() {
+    for (int i = 0; i < kN; i++) {
+      win[i] = (int32_t)lrint((0.5 - 0.5 * cos(2 * M_PI * i / kN)) * (1 << 15));
+      int r = 0;
+      for (int b = 0; b < 9; b++) if (i >> b & 1) r |= 1 << (8 - b);
+      rev[i] = (uint16_t)r;
+    }
+    for (int i = 0; i < kN / 2; i++) {
+      cs[i] = (int32_t)lrint(cos(2 * M_PI * i / kN) * (1 << 30));
+      sn[i] = (int32_t)lrint(sin(2 * M_PI * i / kN) * (1 << 30));
+    }
+    for (int b = 0; b <= Spectrum::kBars; b++) edge[b] = lrint(40 * pow(400, (double)b / Spectrum::kBars));
+  }
+};
+const Tables& tables() {
+  static const Tables t;
+  return t;
+}
+// In place. Each stage halves, so the output is the spectrum divided by kN and nothing overflows.
+void fft(int32_t* re, int32_t* im, const Tables& t) {
+  for (int i = 0; i < kN; i++)
+    if (i < t.rev[i]) { std::swap(re[i], re[t.rev[i]]); std::swap(im[i], im[t.rev[i]]); }
+  for (int size = 2; size <= kN; size <<= 1) {
+    int half = size / 2, step = kN / size;
+    for (int s = 0; s < kN; s += size)
+      for (int j = 0; j < half; j++) {
+        int a = s + j, b = a + half;
+        int64_t wr = t.cs[j * step], wi = -t.sn[j * step];
+        int64_t tr = ((int64_t)re[b] * wr - (int64_t)im[b] * wi) >> 30, ti = ((int64_t)re[b] * wi + (int64_t)im[b] * wr) >> 30;
+        int32_t ar = re[a], ai = im[a];
+        re[a] = (int32_t)((ar + tr) >> 1);
+        im[a] = (int32_t)((ai + ti) >> 1);
+        re[b] = (int32_t)((ar - tr) >> 1);
+        im[b] = (int32_t)((ai - ti) >> 1);
+      }
+  }
+}
+uint64_t power(const int32_t* re, const int32_t* im, int64_t k) { return (uint64_t)((int64_t)re[k] * re[k] + (int64_t)im[k] * im[k]); }
+// 100 is a full scale sine: its bin is 2^25 in magnitude, so 2^50 in power. Each 3 dB is 5 steps of 100 / 60 dB.
+uint8_t level(uint64_t p) {
+  if (!p) return 0;
+  constexpr int64_t kRef = 50 << 16;  // log2 of the power, Q16
+  int e = 63 - __builtin_clzll(p);
+  int64_t frac = e >= 16 ? (int64_t)((p - (1ull << e)) >> (e - 16)) : (int64_t)((p - (1ull << e)) << (16 - e));
+  int64_t l = ((int64_t)e << 16) + frac;
+  int64_t v = 100 + (l - kRef) * 5017 / (1000 * 65536);  // 3.0103 dB per log2 step, 100 steps per 60 dB
+  return (uint8_t)std::max<int64_t>(0, std::min<int64_t>(100, v));
+}
+}  // namespace
+
+void Spectrum::feed(const int32_t* lr, int frames) {
+  int n = std::min(frames, kN);
+  const int32_t* s = lr + 2 * (frames - n);
+  std::lock_guard<std::mutex> l(m_);
+  memmove(buf_, buf_ + n, sizeof(int32_t) * (kN - n));
+  for (int i = 0; i < n; i++) buf_[kN - n + i] = (s[2 * i] + s[2 * i + 1]) >> 1;
+}
+void Spectrum::bars(uint8_t* out, double rate) {
+  const Tables& t = tables();
+  int32_t x[kN], re[kN], im[kN] = {};
+  {
+    std::lock_guard<std::mutex> l(m_);
+    memcpy(x, buf_, sizeof x);
+  }
+  for (int i = 0; i < kN; i++) re[i] = (int32_t)(((int64_t)x[i] * t.win[i]) >> 15);
+  fft(re, im, t);
+  int64_t r = std::max<int64_t>(1, llround(rate));
+  // A bin k lies at k * rate / kN. A band takes the loudest bin in it, or the one nearest its middle when none is.
+  for (int b = 0; b < kBars; b++) {
+    int64_t k0 = std::max<int64_t>(1, (t.edge[b] * kN + r - 1) / r), k1 = std::min<int64_t>(kN / 2, (t.edge[b + 1] * kN + r - 1) / r);
+    uint64_t p = 0;
+    for (int64_t k = k0; k < k1; k++) p = std::max(p, power(re, im, k));
+    if (k0 >= k1) {
+      int64_t k = ((t.edge[b] + t.edge[b + 1]) * kN / 2 + r / 2) / r;
+      p = power(re, im, std::max<int64_t>(1, std::min<int64_t>(kN / 2 - 1, k)));
+    }
+    out[b] = level(p);
   }
 }
 }  // namespace dsp
