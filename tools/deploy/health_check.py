@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
-from typing import List, Optional
+from dataclasses import dataclass
+from typing import List
 
 from tools.device.connector import DeviceConfig, DeviceConnection
-
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -80,10 +79,8 @@ class DeviceHealthChecker:
 
     def check_connectivity(self) -> HealthCheck:
         """SSH connection + latency."""
-        start = time.monotonic()
         try:
             status = self._conn.test_connection()
-            latency = (time.monotonic() - start) * 1000.0
         except Exception as exc:
             return HealthCheck(
                 name="connectivity",
