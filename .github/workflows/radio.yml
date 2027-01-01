@@ -1,0 +1,187 @@
+name: Squeezebox Radio and Touch
+
+on:
+  push:
+    branches: [main]
+    paths: ["radio/**", "installer/**", ".github/workflows/radio.yml"]
+  pull_request:
+    paths: ["radio/**", "installer/**", ".github/workflows/radio.yml"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: radio
+
+jobs:
+  test:
+    name: Tests on a PC (${{ matrix.device }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: radio, program: sbradio, touch: "OFF" }
+          - { device: touch, program: sbtouch, touch: "ON" }
+    env:
+      SBTOUCH_CARD: ${{ github.workspace }}/radio/build/media/mmcblk0p1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: radio/third_party
+          key: radio-deps-${{ hashFiles('radio/fetch-deps.sh') }}
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build autoconf automake libtool iproute2
+      - run: ./fetch-deps.sh
+      - run: cmake -B build -G Ninja -DSB_TOUCH=${{ matrix.touch }} && ninja -C build
+      - name: Test card
+        if: matrix.device == 'touch'
+        run: |
+          sudo apt-get install -y ffmpeg
+          mkdir -p "$SBTOUCH_CARD"
+          python3 tests/card.py "$SBTOUCH_CARD"
+      - run: build/tests
+      - run: ./airplay-build.sh "" build/third_party/mbedtls "$PWD/build/shairport-sync"
+      - run: sudo SBTOUCH_CARD="$SBTOUCH_CARD" tests/e2e.sh build/${{ matrix.program }}
+      - name: Memory checks
+        run: |
+          cmake -B build-san -G Ninja -DSBRADIO_SANITIZE=ON -DSB_TOUCH=${{ matrix.touch }}
+          ninja -C build-san ${{ matrix.program }} tests
+          build-san/tests
+          cp build/shairport-sync build-san/
+          sudo SBTOUCH_CARD="$SBTOUCH_CARD" tests/e2e.sh build-san/${{ matrix.program }}
+
+  device:
+    name: Build for the ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: radio, name: Radio, cpu: arm926, build: build-device }
+          - { device: touch, name: Touch, cpu: arm1136, build: build-device-touch }
+    env:
+      SBTOUCH_CARD: ${{ github.workspace }}/radio/build/media/mmcblk0p1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: radio/third_party
+          key: radio-deps-${{ hashFiles('radio/fetch-deps.sh') }}
+      - run: ./build-device.sh ${{ matrix.device }}
+      - name: Test card
+        if: matrix.device == 'touch'
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          mkdir -p "$SBTOUCH_CARD"
+          python3 tests/card.py "$SBTOUCH_CARD"
+      - name: Tests on an emulated ${{ matrix.cpu }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y qemu-user
+          sudo ln -s "$PWD" /work
+          qemu-arm -cpu ${{ matrix.cpu }} ${{ matrix.build }}/tests
+      - uses: actions/upload-artifact@v4  # for the setup app
+        with:
+          name: programs-${{ matrix.device }}
+          retention-days: 5
+          path: |
+            radio/out/**/sb*
+            radio/out/**/shairport-sync
+            radio/third_party/certifi/certifi/cacert.pem
+
+  setup:
+    name: Setup app on Windows
+    needs: device
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: installer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: programs-*
+          merge-multiple: true
+          path: radio
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: installer/go.mod
+          cache-dependency-path: installer/go.sum
+      - run: ./build.sh
+      - run: go vet . && go test .
+      - name: The app shows its page, and puts an image together from the community's download
+        run: |
+          out/SqueezeboxSetup.exe -no-window > url.txt &
+          for i in 1 2 3 4 5 6 7 8 9 10; do [ -s url.txt ] && break; sleep 1; done
+          url=$(tr -d '\r\n' < url.txt)
+          curl -sf "$url" | grep -q "Squeezebox Setup"
+          for i in 1 2 3 4 5 6 7 8 9; do sleep 5; curl -sf "${url}state" > state.json; grep -q '"scans":[1-9]' state.json && break; done
+          cat state.json
+          grep -q '"scans":[1-9]' state.json
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/installer/out/SqueezeboxSetup.exe" -image baby && "$GITHUB_WORKSPACE/installer/out/SqueezeboxSetup.exe" -image fab4 && ls -l custom.*
+      - name: The window opens
+        shell: pwsh
+        run: |
+          Start-Process out/SqueezeboxSetup.exe
+          Start-Sleep 15
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+          [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size)
+          $i.Save("$env:RUNNER_TEMP/window.png")
+          Get-Process SqueezeboxSetup, msedge | Select-Object Name, MainWindowTitle | Format-Table
+          if (-not (Get-Process msedge | Where-Object MainWindowTitle -like '*Squeezebox Setup*')) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: setup-app
+          retention-days: 30
+          path: |
+            installer/out/SqueezeboxSetup.exe
+            ${{ runner.temp }}/window.png
+
+  release:
+    name: Publish the setup app
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, setup]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup-app
+          path: app
+      - name: One release for each version number
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^#define SBRADIO_VERSION "\(.*\)"/\1/p' radio/src/app.h)
+          exe=$(find app -name SqueezeboxSetup.exe)
+          gh release view "setup-$v" > /dev/null 2>&1 && exit 0
+          gh release create "setup-$v" "$exe" --prerelease --title "Squeezebox Setup $v (not yet tested on real devices)" --target "$GITHUB_SHA" \
+            --notes "Tries, installs and removes the new software on a Squeezebox Radio or Touch. The software has only run on a PC and in emulators so far, not on a real device: start with the trial, which installs nothing. How to use it: radio/docs/install.md. Licences and sources: radio/README.md."
+          # The link in the README leads to this branch. It holds only the newest app, without history.
+          at="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          there=$(curl -sfL "$at/raw/downloads/README.md" | sed -n '1s/.*version //p')
+          [ "$(printf '%s\n' "$there" "$v" | sort -V | tail -1)" = "$v" ] || exit 0  # a newer one is there already
+          mkdir downloads && cp "$exe" downloads/ && cd downloads
+          {
+            echo "# Squeezebox Setup, version $v"
+            echo
+            echo "This branch only holds the finished setup app for Windows: **[download SqueezeboxSetup.exe]($at/raw/downloads/SqueezeboxSetup.exe)**"
+            echo
+            echo "**The software has only run on a PC and in emulators so far, not on a real device.** Start with the trial, which installs nothing."
+            echo
+            echo "- [How to use it]($at/blob/$GITHUB_SHA/radio/docs/install.md)"
+            echo "- [Source of this version]($at/tree/$GITHUB_SHA) and [licences of all parts]($at/blob/$GITHUB_SHA/radio/README.md#licences)"
+            echo "- SHA-256: \`$(sha256sum SqueezeboxSetup.exe | cut -d' ' -f1)\`"
+          } > README.md
+          echo '*.exe binary' > .gitattributes
+          git init -q -b downloads && git add -A
+          git -c user.name=github-actions -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Squeezebox Setup $v"
+          git push -f "https://x-access-token:$GH_TOKEN@${GITHUB_SERVER_URL#https://}/$GITHUB_REPOSITORY" downloads
