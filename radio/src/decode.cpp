@@ -402,7 +402,10 @@ class Mp4 : public Decoder {
         boxes(q, m, co);
       } else if (t == "hdlr" && m >= 12) audio_ = !memcmp(q + 8, "soun", 4);
       else if (t == "stsd" && audio_ && m >= 16) boxes(q + 8, m - 8, co);
-      else if (t == "mp4a" && m > 28) boxes(q + 28 + (be(q + 8, 2) == 1 ? 16 : 0), m - 28 - (be(q + 8, 2) == 1 ? 16 : 0), co);
+      else if (t == "mp4a" && m > 28) {
+        size_t head = be(q + 8, 2) == 1 ? 44 : 28;  // version 1 has 16 bytes more
+        if (m > head) boxes(q + head, m - head, co);
+      }
       else if (t == "esds" && m > 4) esds(q + 4, m - 4);
       else if (t == "stsz" && audio_ && m >= 12) {
         uint32_t fixed = be(q + 4, 4), c = be(q + 8, 4);
@@ -630,9 +633,10 @@ class Ogg : public Decoder {
       o += 4;
       if (l > n - o) break;
       std::string s((const char*)p + o, l), k = lower(s.substr(0, s.find('=')));
+      o += l;
+      if (k.size() == s.size()) continue;  // no "=": not a comment
       if (k == "title") t = s.substr(6);
       if (k == "artist") artist = s.substr(7);
-      o += l;
     }
     if (!t.empty()) title = artist.empty() ? t : artist + " - " + t;
   }
