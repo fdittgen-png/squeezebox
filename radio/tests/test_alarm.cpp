@@ -48,6 +48,25 @@ static void nights() {
   setenv("TZ", "UTC0", 1); tzset();
   CHECK_EQ(until(d, 3500, 3700, e), (time_t)0);
 }
+// "Once" is over after its minute, also when another alarm was first
+static void once() {
+  AlarmEntry e;
+  AlarmClock c;
+  c.load("1|420|0|0\n1|420|3|2\n");  // both at 7:00
+  CHECK_EQ(until(c, at(23, 22, 0), at(24, 12, 0), e), at(24, 7, 0));
+  CHECK(e.on && e.preset == 0);
+  CHECK(c.list[0].on && !c.list[1].on);
+  AlarmClock d;
+  d.load("1|420|0|0\n1|430|3|0\n");  // 7:00 still rings at 7:10
+  CHECK_EQ(until(d, at(23, 22, 0), at(24, 12, 0), e), at(24, 7, 0));
+  d.ring(e, 40, 1000);
+  CHECK_EQ(until(d, at(24, 7, 0) + 1, at(24, 7, 15), e), (time_t)0);
+  CHECK(d.list[0].on && !d.list[1].on);
+  d.off();
+  CHECK_EQ(until(d, at(24, 7, 15), at(25, 12, 0), e), at(25, 7, 0));
+  d.off();
+  CHECK_EQ(until(d, at(25, 7, 1), at(25, 12, 0), e), (time_t)0);
+}
 static void loudness() {
   AlarmClock c;
   c.ring(AlarmEntry(), 40, 0);
@@ -83,6 +102,7 @@ static void sleep_timer() {
 void test_alarm() {
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
   tzset();
+  once();
   nights();
   loudness();
   sleep_timer();

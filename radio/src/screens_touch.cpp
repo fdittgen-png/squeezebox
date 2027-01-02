@@ -17,7 +17,7 @@ bool clock_set() { return time(nullptr) > kClockValid; }
 std::string mmss(int s) { return s >= 3600 ? strf("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : strf("%d:%02d", s / 60, s % 60); }
 }  // namespace
 
-void App::draw_bar(Canvas& c, const std::string& title) {
+void App::draw_bar(Canvas& c, const std::string& title, Icon, const std::string&) {
   // Left: the way back, on the home screen the switch. Right: volume, what is playing, time.
   int x0 = 12;
   if (st_.get("country").empty()) {}  // the first questions need an answer

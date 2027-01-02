@@ -4,9 +4,15 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"crypto/md5"
+	"fmt"
 	"io"
 	"math/rand"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -164,5 +170,88 @@ func TestStarted(t *testing.T) {
 		if started(out) != want {
 			t.Errorf("started(%q) is not %v", out, want)
 		}
+	}
+}
+
+// Runs the script that the device runs, in a directory that stands for its system.
+func TestPlace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell")
+	}
+	const start = "etc/init.d/squeezeplay"
+	root, tmp := t.TempDir(), t.TempDir()
+	write := func(p, s string) {
+		os.MkdirAll(filepath.Dir(p), 0755)
+		if err := os.WriteFile(p, []byte(s), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(p string) string { b, _ := os.ReadFile(filepath.Join(root, p)); return string(b) }
+	d := devices[0]
+	b, err := placeFiles(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	untar := exec.Command("tar", "xf", "-", "-C", tmp)
+	untar.Stdin = bytes.NewReader(b)
+	if out, err := untar.CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	// The real program does not run here: one that does takes its place
+	prog, sums := filepath.Join(tmp, "place/files/usr/bin/sbradio"), filepath.Join(tmp, "place/sums")
+	old, _ := os.ReadFile(prog)
+	write(prog, "#!/bin/sh\n")
+	s, _ := os.ReadFile(sums)
+	good := strings.Replace(string(s), fmt.Sprintf("%x", md5.Sum(old)), fmt.Sprintf("%x", md5.Sum([]byte("#!/bin/sh\n"))), 1)
+	run := func(what string) error {
+		c := exec.Command("sh", filepath.Join(tmp, "place/place.sh"), what, "sbradio")
+		c.Env = append(os.Environ(), "ROOT="+root)
+		out, err := c.CombinedOutput()
+		t.Logf("%s: %v %s", what, err, out)
+		return err
+	}
+	const original = "(cd /usr/bin; /usr/bin/jive) &\n"
+	for _, p := range []string{"usr/bin", "usr/sbin"} {
+		os.MkdirAll(filepath.Join(root, p), 0755)
+	}
+	write(filepath.Join(root, start), original)
+	write(filepath.Join(root, "etc/squeezeos.version"), "9.0.1 r17084\n")
+	write(filepath.Join(root, "tmp/sb/data/settings"), "vol\t20\n")
+
+	if run("install") == nil || read(start) != original || read("usr/bin/sbradio") != "" {
+		t.Error("a damaged copy was installed")
+	}
+	write(sums, good)
+	for i := 0; i < 2; i++ { // new, then as an update
+		if err := run("install"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(read(start), "sbradio-run") || read("usr/sbin/squeezeplay-original") != original || !strings.HasPrefix(read("usr/share/sbradio/version"), "sbradio ") ||
+		read("etc/sbradio/settings") != "vol\t20\n" || read("etc/squeezeos.version") != "9.0.1 r17084\n" {
+		t.Error("not installed as it should be")
+	}
+	if err := run("remove"); err != nil {
+		t.Fatal(err)
+	}
+	if read(start) != original || read("usr/bin/sbradio") != "" || read("etc/sbradio/settings") == "" {
+		t.Error("not removed as it should be")
+	}
+	os.Remove(filepath.Join(root, "usr/sbin/squeezeplay-original"))
+	write(filepath.Join(root, start), "something else\n")
+	if run("install") == nil || read(start) != "something else\n" {
+		t.Error("an unknown system was changed")
+	}
+}
+
+func TestSift(t *testing.T) {
+	const db = "SSH-2.0-dropbear_2025.88\r\n"
+	got := map[string]Found{}
+	for _, f := range sift(map[string]string{"10.0.0.1": "aabbccddeeff", "10.0.0.2": "000420010203", "10.0.0.3": "000420010204"},
+		map[string]string{"10.0.0.1": db, "10.0.0.2": db, "10.0.0.4": db, "10.0.0.5": "SSH-2.0-OpenSSH_10.0\r\n"}) {
+		got[f.Addr] = f
+	}
+	if len(got) != 3 || !got["10.0.0.2"].Open || got["10.0.0.2"].Unsure || got["10.0.0.3"].Open || !got["10.0.0.4"].Unsure {
+		t.Error(got)
 	}
 }
