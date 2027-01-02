@@ -67,7 +67,7 @@ Not possible, and why:
 | Alarm | Alarm settings. While it rings, every button except power and pause means nine more minutes, and power during these minutes switches the alarm off |
 | Power | Clock, or on. A station that was playing goes on. Held: really off |
 
-On the clock (switched off, or nothing chosen) the large knob turns to the next or previous clock face, and the row Settings, Standby, "Clock face" (Cadran) chooses one of the six: Digital, Analog, Big digits, Rings, 24 hours, Clock and calendar.
+The row Settings, Standby, "Clock face" (Cadran) chooses one of six for the clock (switched off, or nothing chosen): Digital, Analog, Big digits, Rings, 24 hours, Clock and calendar.
 
 The infrared remote control works too. Settings are saved in `/etc/sbradio`.
 

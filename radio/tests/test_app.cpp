@@ -642,18 +642,11 @@ void clock_knob() {
   App& a = *b.a;
   auto face = [&] { return a.store().get("clock_face", "digital"); };
   auto turn = [&](int d) { a.input({Event::Turn, Key::None, d}); };
-  // Switched off: the knob goes from face to face, and nothing starts
+  // Switched off: turning only wakes the light, the face stays
   b.click(Key::Power);
   CHECK(!a.power() && b.on_now());
   turn(1);
-  CHECK_EQ(face(), std::string("analog"));
-  a.render();
-  CHECK(a.canvas().pixels()[210 * Canvas::W + 24] == to_pixel(theme::bg));  // no message over the face, it would lie here
-  turn(4);  // one face per turn, however far it goes
-  CHECK_EQ(face(), std::string("big"));
-  turn(-1); turn(-1); turn(-1);
-  CHECK_EQ(face(), std::string("duo"));  // wraps round
-  turn(1);
+  turn(-4);
   CHECK_EQ(face(), std::string("digital"));
   CHECK(!a.power() && a.mode() == Mode::None && b.on_now());
   // Switched on with nothing chosen: the same
@@ -661,12 +654,8 @@ void clock_knob() {
   b.click(Key::NowPlaying);
   CHECK(a.power() && a.mode() == Mode::None && b.on_now());
   turn(-1);
-  CHECK_EQ(face(), std::string("duo"));
-  // Playing: the knob does what it did, the face stays
-  b.click(Key::Play);
-  CHECK(b.until([&] { return b.playing(); }, 5000));
-  turn(1);
-  CHECK_EQ(face(), std::string("duo"));
+  CHECK_EQ(face(), std::string("digital"));
+  CHECK(b.on_now());
 }
 // Every font changes the time and nothing else, and stays within the screen
 void clock_fonts_draw() {
