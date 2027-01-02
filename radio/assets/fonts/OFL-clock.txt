@@ -1,0 +1,9 @@
+The clock-*.ttf files hold only the digits of these fonts, under new names.
+They are under the SIL Open Font License 1.1, the text of which is in OFL.txt.
+
+clock: dmserifdisplay: Copyright 2014-2018 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. All Rights Reserved. Source is a trademark of Adobe in the United States and/or other countries. Copyright 2019 Google LLC.
+clock: jetbrainsmono: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+clock: nunito: Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+clock: orbitron: Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron"
+clock: oswald: Copyright 2016 The Oswald Project Authors (https://github.com/googlefonts/OswaldFont)
+clock: spacegrotesk: Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk)

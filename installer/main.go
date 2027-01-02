@@ -199,6 +199,12 @@ func (a *App) install() error {
 		if err != nil {
 			return "", "", err
 		}
+		if r.Dev.Files {
+			if err = r.place("install", step); err != nil {
+				return "", "", err
+			}
+			return a.installed(step)
+		}
 		step("Downloading the original parts", 0, 0)
 		base, err := fetchBase(r.Dev, func(d, t int64) { step("Downloading the original parts", d, t) })
 		if err != nil {
@@ -212,17 +218,21 @@ func (a *App) install() error {
 		if err = r.flash(im, step); err != nil {
 			return "", "", err
 		}
-		if _, _, err = a.again("", step); err != nil {
-			return "", "", err
-		}
-		a.mu.Lock()
-		ours := a.view != nil && a.view.Ours != ""
-		a.mu.Unlock()
-		if !ours {
-			return "", "", errors.New("The Squeezebox has started with its previous software instead of the new one")
-		}
-		return "installed", "", nil
+		return a.installed(step)
 	})
+}
+
+// installed restarts the device and makes sure that it now has our software.
+func (a *App) installed(step func(string, int64, int64)) (string, string, error) {
+	if _, _, err := a.again("", step); err != nil {
+		return "", "", err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.view == nil || a.view.Ours == "" {
+		return "", "", errors.New("The Squeezebox has started with its previous software instead of the new one")
+	}
+	return "installed", "", nil
 }
 
 func (a *App) original() error {
@@ -230,6 +240,12 @@ func (a *App) original() error {
 		r, err := a.need()
 		if err != nil {
 			return "", "", err
+		}
+		if r.Dev.Files {
+			if err = r.place("remove", step); err != nil {
+				return "", "", err
+			}
+			return a.again("original", step)
 		}
 		step("Looking for the previous software", 0, 0)
 		done, err := r.swapBack()
@@ -291,7 +307,7 @@ func (a *App) look() {
 		}
 		a.mu.Lock()
 		a.found, a.scans = f, a.scans+1
-		auto := len(f) == 1 && f[0].Open && !a.noAuto[f[0].Addr] && a.radio == nil && !a.ask && !a.job.Running
+		auto := len(f) == 1 && f[0].Open && !f[0].Unsure && !a.noAuto[f[0].Addr] && a.radio == nil && !a.ask && !a.job.Running
 		a.mu.Unlock()
 		if auto {
 			a.set(func() { a.noAuto[f[0].Addr] = true })

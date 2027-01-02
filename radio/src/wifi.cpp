@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include "lang.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -124,9 +125,9 @@ std::string Wifi::edit_interfaces(const std::string& file, const std::string& if
 static std::string hex(const std::string& s) { std::string r; for (unsigned char c : s) r += strf("%02x", c); return r; }
 
 std::string Wifi::join(const Network& n, const std::string& pw) {
-  if (n.wpa3_only) return strf("This network only accepts WPA3, which the %s's Wi-Fi hardware cannot do.", device::kShort);
-  if (n.secure && !n.wep && !n.known && (pw.size() < 8 || pw.size() > 64)) return "A Wi-Fi password has at least 8 characters.";
-  if (pw.find_first_of("\n\r") != std::string::npos) return "This password cannot be used.";
+  if (n.wpa3_only) return strf(tr("This network only accepts WPA3, which the %s's Wi-Fi hardware cannot do."), device::kShort);
+  if (n.secure && !n.wep && !n.known && (pw.size() < 8 || pw.size() > 64)) return tr("A Wi-Fi password has at least 8 characters.");
+  if (pw.find_first_of("\n\r") != std::string::npos) return tr("This password cannot be used.");
   std::string id, before;
   for (auto& l : split(ask("LIST_NETWORKS"), '\n')) {
     auto f = split(l, '\t');
@@ -137,7 +138,7 @@ std::string Wifi::join(const Network& n, const std::string& pw) {
   bool made = false;
   if (id.empty() || !pw.empty()) {
     id = trim(ask("ADD_NETWORK"));
-    if (id.empty() || !isdigit((unsigned char)id[0])) return "The Wi-Fi hardware does not respond.";
+    if (id.empty() || !isdigit((unsigned char)id[0])) return tr("The Wi-Fi hardware does not respond.");
     made = true;
     std::vector<std::string> set = {"ssid " + hex(n.ssid), "scan_ssid 1"};
     if (!n.secure) set.push_back("key_mgmt NONE");
@@ -146,14 +147,14 @@ std::string Wifi::join(const Network& n, const std::string& pw) {
       set.insert(set.end(), {"key_mgmt NONE", "wep_key0 " + (h ? pw : "\"" + pw + "\"")});
     } else set.insert(set.end(), {"key_mgmt WPA-PSK", "psk " + (pw.size() == 64 ? pw : "\"" + pw + "\"")});
     for (auto& s : set)
-      if (ask("SET_NETWORK " + id + " " + s) != "OK\n") { ask("REMOVE_NETWORK " + id); return "This password cannot be used."; }
+      if (ask("SET_NETWORK " + id + " " + s) != "OK\n") { ask("REMOVE_NETWORK " + id); return tr("This password cannot be used."); }
   }
   ask("SELECT_NETWORK " + id);
   ask("REASSOCIATE");
   std::string fail;
   bool ok = false;
   for (int64_t end = mono_ms() + 20000; mono_ms() < end && !ok;) { sleep_ms(400); ok = current() == n.ssid; }
-  if (!ok) fail = n.secure ? "Could not connect. Is the password right?" : "Could not connect.";
+  if (!ok) fail = n.secure ? tr("Could not connect. Is the password right?") : tr("Could not connect.");
   else {
     // Forget older entries of the same network, then make it permanent.
     for (auto& l : split(ask("LIST_NETWORKS"), '\n')) {
@@ -171,7 +172,7 @@ std::string Wifi::join(const Network& n, const std::string& pw) {
       for (auto& i : interfaces()) if (i.name == kIf && i.addr && i.addr >> 16 != 0xA9FE) return "";
       sleep_ms(300);
     }
-    return "Connected, but the router gave no address.";
+    return tr("Connected, but the router gave no address.");
   }
   if (made) ask("REMOVE_NETWORK " + id);
   if (!before.empty()) { ask("SELECT_NETWORK " + before); ask("ENABLE_NETWORK all"); }
@@ -188,5 +189,5 @@ std::string Wifi::use_cable() {
     for (auto& i : interfaces()) if (i.name == "eth0" && i.addr && i.addr >> 16 != 0xA9FE) return "";
     sleep_ms(300);
   }
-  return "No network on the cable.";
+  return tr("No network on the cable.");
 }

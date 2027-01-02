@@ -53,7 +53,8 @@ func connect(addr, password string) (*Radio, error) {
 		return nil, err
 	}
 	r := &Radio{c: c, Addr: addr}
-	info, err := r.run("cat /proc/cpuinfo; echo; echo ==; cat /etc/squeezeos.version; echo ==; [ -f /var/run/squeezeplay.pid ] && [ -d /tmp/sb ] && ps ax | grep '[/]tmp/sb/' | head -3; true")
+	info, err := r.run("cat /proc/cpuinfo; echo; echo ==; cat /etc/squeezeos.version; echo ==; [ -f /var/run/squeezeplay.pid ] && [ -d /tmp/sb ] && ps ax | grep '[/]tmp/sb/' | head -3; echo; echo ==; " +
+		"grep -q '/usr/sbin/sb[a-z]*-run' /etc/init.d/squeezeplay && { cat /usr/share/sb*/version 2>/dev/null || echo 'sbradio, earlier version'; }; true")
 	if err != nil {
 		c.Close()
 		return nil, err
@@ -63,12 +64,19 @@ func connect(addr, password string) (*Radio, error) {
 		c.Close()
 		return nil, errors.New("This is not a Squeezebox that this program knows")
 	}
+	if !r.Dev.Files {
+		c.Close()
+		return nil, errors.New("This version of the app is only for the Squeezebox Radio, because the software was never tried on a real " + r.Dev.Name)
+	}
 	lines := strings.Split(strings.TrimSpace(p[1]), "\n")
 	r.Version = lines[0]
 	for _, l := range lines[1:] {
 		if strings.HasPrefix(l, r.Dev.Program+" ") {
 			r.Ours = l
 		}
+	}
+	if len(p) > 3 && r.Ours == "" && strings.HasPrefix(p[3], r.Dev.Program) {
+		r.Ours = strings.TrimSpace(p[3]) // added by place.sh
 	}
 	r.Trial = len(p) > 2 && strings.Contains(p[2], "/tmp/sb/")
 	return r, nil
@@ -114,7 +122,10 @@ func short(s string) string {
 
 // ---- trial ----
 
-func trialFiles(d *Device) ([]byte, error) {
+func trialFiles(d *Device) ([]byte, error) { return archive(d, "sb/", d.Trial, nil) }
+
+// archive packs files of the payload, and others given by name, below one directory.
+func archive(d *Device, top string, list []File, extra map[string][]byte) ([]byte, error) {
 	var b bytes.Buffer
 	t := tar.NewWriter(&b)
 	made := map[string]bool{}
@@ -124,8 +135,14 @@ func trialFiles(d *Device) ([]byte, error) {
 			t.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: p, Mode: 0755, Format: tar.FormatUSTAR})
 		}
 	}
-	dir("sb/")
-	for _, f := range d.Trial {
+	dir(top)
+	for name, data := range extra {
+		if err := t.WriteHeader(&tar.Header{Name: top + name, Mode: 0644, Size: int64(len(data)), Format: tar.FormatUSTAR}); err != nil {
+			return nil, err
+		}
+		t.Write(data)
+	}
+	for _, f := range list {
 		files, err := collect(d, f)
 		if err != nil {
 			return nil, err
@@ -133,14 +150,14 @@ func trialFiles(d *Device) ([]byte, error) {
 		for to, data := range files {
 			for i, c := range to {
 				if c == '/' {
-					dir("sb/" + to[:i+1])
+					dir(top + to[:i+1])
 				}
 			}
 			mode := int64(0644)
 			if f.Exec {
 				mode = 0755
 			}
-			if err := t.WriteHeader(&tar.Header{Name: "sb/" + to, Mode: mode, Size: int64(len(data)), Format: tar.FormatUSTAR}); err != nil {
+			if err := t.WriteHeader(&tar.Header{Name: top + to, Mode: mode, Size: int64(len(data)), Format: tar.FormatUSTAR}); err != nil {
 				return nil, err
 			}
 			t.Write(data)
@@ -192,6 +209,42 @@ func started(out string) bool {
 func (r *Radio) restart() error {
 	_, err := r.run("touch /tmp/restarting; (sleep 1; /sbin/reboot) > /dev/null 2>&1 < /dev/null &")
 	return err
+}
+
+// ---- added files ----
+
+func placeFiles(d *Device) ([]byte, error) {
+	list := []File{{"place.sh", "place.sh", true}}
+	var sums strings.Builder
+	for _, f := range append([]File{{"version", "usr/share/" + d.Program + "/version", false}}, d.Add...) {
+		files, err := collect(d, f)
+		if err != nil {
+			return nil, err
+		}
+		for to, data := range files {
+			fmt.Fprintf(&sums, "%x  %s\n", md5.Sum(data), to)
+		}
+		f.To = "files/" + f.To
+		list = append(list, f)
+	}
+	return archive(d, "place/", list, map[string][]byte{"sums": []byte(sums.String())})
+}
+
+func (r *Radio) place(what string, step func(name string, done, total int64)) error {
+	b, err := placeFiles(r.Dev)
+	if err != nil {
+		return err
+	}
+	if _, err := r.pipe("cd /tmp && rm -rf place && tar xf -", &meter{r: bytes.NewReader(b), total: int64(len(b)), f: func(d, t int64) { step("Copying", d, t) }}); err != nil {
+		return err
+	}
+	step("Writing and comparing", 0, 0)
+	_, err = r.run("/tmp/place/place.sh " + what + " " + r.Dev.Program + "; e=$?; rm -rf /tmp/place; exit $e")
+	if err != nil {
+		s := err.Error() // the script's own words are at the end
+		return errors.New(strings.TrimSpace(s[strings.LastIndex(s, ": ")+1:]))
+	}
+	return nil
 }
 
 // ---- flash memory ----

@@ -1,5 +1,6 @@
 // The radio as a whole: what is playing, which screen is shown, what each button does.
 #pragma once
+#include "lang.h"
 #include <condition_variable>
 #include <deque>
 #include <list>
@@ -73,13 +74,14 @@ class App {
   void show_now();
   void refresh_home();  // the home screen lists only what is there right now
   void toast(const std::string& s, Icon i = Icon::Info);
-  void draw_bar(Canvas& c, const std::string& title);
+  void draw_bar(Canvas& c, const std::string& title, Icon icon = Icon::Count, const std::string& logo = "");
   const Image* image(const std::string& url, int size);  // null until loaded
   // While it rings the alarm lies on top of everything, whatever happens to the screens below.
   std::shared_ptr<Screen> top_screen() const { return clock_.ringing() ? ring_ : stack_.empty() ? nullptr : stack_.back(); }
   Screen* top() const { return top_screen().get(); }
   void redraw() { dirty_ = true; }
   void now_menu() { open_now_menu(); }
+  ServerSource& server() { return server_; }
   int64_t last_input() const { return last_input_; }
   Canvas& canvas() { return cv_; }
   void render();
@@ -111,6 +113,7 @@ class App {
   void turn(int d);
   void set_volume(int v, bool show = true, bool tell = true);  // our own
   void follow_volume(int v);                          // the music server wants it, unless the knob is being turned
+  void fade_volume(int v);                            // the music server fades around a pause: heard, neither shown nor kept
   void set_mute(bool m);
   void set_power(bool on);
   bool power() const { return power_; }
@@ -178,6 +181,7 @@ class App {
   Source* source() const { return sources_[(int)mode_]; }
   void resume();
   void wake();
+  void apply_theme();  // the chosen colours, or black while off
   void switch_off();
   void set_sleep(int minutes);
   void add_favorite(const Station& s);
@@ -193,19 +197,22 @@ class App {
   void open_radio();
   void open_stations(const std::string& title, std::function<std::vector<Station>(std::string*)> load);
   Row station_row(const Station& s);
+  void open_server_queue();
+  void open_next();
   void open_local(const std::string& title, const std::string& key);
   void open_search();
   void open_genres();
   void open_countries(bool pick, std::function<void(const Country&)> f);
   void open_server();
-  void open_page(const std::string& title, std::vector<std::string> cmd);  // no command: the top menu
+  void open_page(const std::string& title, std::vector<std::string> cmd, int start = 0);  // no command: the top menu; "folder", ID: a part of it
   void fill_page(const std::shared_ptr<ListScreen>& s, const std::shared_ptr<SlimPage>& p);
   void use_item(const std::shared_ptr<SlimPage>& p, size_t i, const std::string& verb);
   void open_blu();
   void open_blu_player(const BluPlayer& p);
   void open_blu_list(const BluPlayer& p, const std::string& title, std::function<BluPage(BluClient&)> load);
   void fill_blu(const std::shared_ptr<ListScreen>& s, const BluPlayer& p, const BluPage& g);
-  void open_settings();
+  enum class Settings { All, Playback, Standby, Display, System };
+  void open_settings(Settings g = Settings::All);
   void open_wifi(std::function<void()> after = nullptr);
   void open_alarms();
   void open_alarm(int i);
@@ -240,13 +247,14 @@ class App {
   bool ord_busy_ = false;
   std::atomic<int> trash_{0};
   // Pictures come from slow servers all over the world. They must not hold up a command or a list.
-  Pool jobs_{3}, pictures_{2};
+  Pool jobs_{3}, pictures_{device::kTouch ? 2 : 1, 15};  // pictures only get the time that sound leaves; one large one at a time fits on the Radio
   bool looking_ = false;          // the job that asks the hardware is on its way
   std::atomic<bool> quit_{false};
   int code_ = 0;
   bool dirty_ = true;
   int64_t last_input_ = 0, last_tick_ = 0, last_slow_ = 0, last_frame_ = 0;
   int seconds_ = -1;              // of the song, as last drawn
+  std::string home_now_;  // what the home screen says about the music
 
   // screens
   std::vector<std::shared_ptr<Screen>> stack_;
@@ -254,7 +262,7 @@ class App {
   std::string toast_;
   Icon toast_icon_ = Icon::Info;
   int64_t toast_since_ = 0, toast_until_ = 0, vol_until_ = 0;
-  struct Pic { std::string key; Image im; bool done = false; std::shared_ptr<std::atomic<bool>> wanted; };
+  struct Pic { std::string key; Image im; bool done = false; std::shared_ptr<std::atomic<bool>> wanted; int tries = 0; int64_t again = 0; };
   std::list<Pic> pics_;
 
   // playing

@@ -18,9 +18,13 @@ using Pixel = uint16_t;  // RGB565
 inline Pixel to_pixel(Color c) { return c.rgb565(); }
 inline Color from_pixel(Pixel p) { return {(uint8_t)(p >> 11 << 3), (uint8_t)((p >> 5 & 63) << 2), (uint8_t)((p & 31) << 3)}; }
 #endif
+// A colour theme. Black is the default and the colours the Radio always had.
+struct Theme { const char *code, *name; Color bg, panel, line, text, dim, faint, accent, on_accent, on_accent_dim, bad, good; };
+const std::vector<Theme>& themes();
 namespace theme {
-constexpr Color bg{0, 0, 0}, panel{26, 27, 30}, line{48, 50, 55}, text{255, 255, 255}, dim{165, 170, 178}, faint{105, 110, 118},
-    accent{255, 176, 32}, on_accent{20, 14, 0}, bad{255, 92, 80}, good{90, 210, 130};
+// The colours in use now. Set by use(), so drawing code reads them as before.
+extern Color bg, panel, line, text, dim, faint, accent, on_accent, on_accent_dim, bad, good;
+void use(const std::string& code);  // unknown: black
 }
 
 struct Image {
@@ -45,14 +49,25 @@ class Canvas {
   Canvas();
   ~Canvas();
   bool load_fonts(const std::string& dir);
+  // The font of the clock's digits, a file of the same folder; drawn with bold = kClock. Empty or missing: Inter SemiBold.
+  static constexpr int kClock = 2;
+  bool clock_font(const std::string& file);
 
   void clear(Color c);
   void rect(int x, int y, int w, int h, Color c, int alpha = 255);
   void round_rect(int x, int y, int w, int h, int r, Color c, int alpha = 255);
   void circle(int cx, int cy, int r, Color c, int alpha = 255) { round_rect(cx - r, cy - r, 2 * r, 2 * r, r, c, alpha); }
+  // Coordinates in sixteenths of a pixel, so that a hand can start and end between two pixels. Round ends.
+  void stroke(int x0, int y0, int x1, int y1, int w, Color c, int alpha = 255);
+  // Part of a ring: from angle a0 to a1 in degrees, clockwise from the top; r is the outer radius, w the width.
+  void arc(int cx, int cy, int r, int w, int a0, int a1, Color c, int alpha = 255);
   // y is the baseline. Text that does not fit into max_w ends in an ellipsis. Returns the width drawn.
-  int text(int x, int y, const std::string& s, int px, Color c, bool bold = false, int max_w = 0, Align a = Align::Left, int alpha = 255);
-  int text_width(const std::string& s, int px, bool bold = false);
+  int text(int x, int y, const std::string& s, int px, Color c, int bold = 0, int max_w = 0, Align a = Align::Left, int alpha = 255);
+  int text_width(const std::string& s, int px, int bold = 0);
+  int height(const char* s, int px, int bold) { return glyph((unsigned char)*s, px, bold).t; }  // of one letter, above the line
+  // Where the drawn pixels of a text start and end, from x, in sixteenths of a pixel: without the space a
+  // font leaves around each letter, and a faint edge counts as little as it shows.
+  std::pair<int, int> ink(const std::string& s, int px, int bold = 0);
   // Text that slides when it is wider than the space; ms is the time it has been on screen. True while moving.
   bool marquee(int x, int y, const std::string& s, int px, Color c, bool bold, int max_w, int64_t ms, Align a = Align::Center);
   std::vector<std::string> wrap(const std::string& s, int px, bool bold, int max_w, int max_lines);
@@ -66,7 +81,7 @@ class Canvas {
  private:
   struct Glyph { int w = 0, h = 0, l = 0, t = 0; int adv = 0; std::vector<uint8_t> a; };
   struct Fonts;
-  const Glyph& glyph(uint32_t cp, int px, bool bold);
+  const Glyph& glyph(uint32_t cp, int px, int bold);
   const Glyph& icon_glyph(Icon i, int size);
   void mask(const Glyph& g, int x, int y, Color c, int alpha);
   void blend(int x, int y, Color c, int a) {
