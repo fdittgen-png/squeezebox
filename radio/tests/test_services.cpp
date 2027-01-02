@@ -153,6 +153,45 @@ static void server() {
   for (auto& c : Lms::action(p, p.items[1], "go", "Bach")) j += c + " ";
   CHECK_EQ(j, std::string("s search:Bach "));
   CHECK(p.items[1].input && !p.items[1].playable);
+  // Lines that are buttons, as Lyrion sends them for an album and for an episode
+  p = Lms::parse(Json::parse("{\"count\":5,\"item_loop\":["
+    "{\"text\":\"Add to end\",\"type\":\"text\",\"style\":\"item_add\",\"actions\":{\"go\":{\"cmd\":[\"playlistcontrol\"],\"params\":{\"cmd\":\"add\"},\"nextWindow\":\"parent\"}}},"
+    "{\"text\":\"Play next\",\"style\":\"item_insert\",\"actions\":{\"go\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"Play\",\"style\":\"item_play\",\"actions\":{\"go\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"Play\",\"type\":\"text\",\"style\":\"itemplay\",\"actions\":{\"play\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"A song\",\"type\":\"audio\",\"style\":\"itemplay\",\"actions\":{\"play\":{\"cmd\":[\"x\"]}}}]}"));
+  std::string orders;
+  for (auto& it : p.items) { orders += it.order + ";"; CHECK(it.playable && !it.opens); }
+  CHECK_EQ(orders, std::string("add;insert;play;play;;"));
+  // Going on with the album or playlist from this song comes first, so it is what a second press does
+  p = Lms::parse(Json::parse("{\"count\":3,\"item_loop\":["
+    "{\"text\":\"Add to end\",\"style\":\"item_add\",\"actions\":{\"go\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"Play this song\",\"style\":\"item_play\",\"actions\":{\"go\":{\"cmd\":[\"x\"]}}},"
+    "{\"text\":\"Play all songs\",\"style\":\"item_playall\",\"actions\":{\"go\":{\"cmd\":[\"app\",\"playlist\",\"playall\"],\"params\":{\"playIndex\":\"3\"}}}}]}"));
+  std::string texts;
+  for (auto& it : p.items) texts += it.text + ";";
+  CHECK_EQ(texts, std::string("Play all songs;Add to end;Play this song;"));
+  j.clear();
+  for (auto& c : Lms::action(p, p.items[0], "go")) j += c + " ";
+  CHECK_EQ(j, std::string("app playlist playall playIndex:3 "));
+  p = Lms::parse(Json::parse("{\"count\":1,\"item_loop\":[{\"text\":\"App\",\"window\":{\"icon-id\":\"plugins/a.png\"},\"actions\":{\"go\":{\"cmd\":[\"a\",\"items\"]}}}]}"));
+  CHECK_EQ(p.items[0].icon, std::string("plugins/a.png"));
+}
+static void server_menu() {
+  std::string l;
+  auto add = [&](const char* id, const char* node, int weight, bool group = false) {
+    l += strf("%s{\"id\":\"%s\",\"text\":\"%s\",\"node\":\"%s\",\"weight\":%d,%s}", l.empty() ? "" : ",", id, id, node, weight, group ? "\"isANode\":1" : "\"actions\":{\"go\":{\"cmd\":[\"x\"]}}");
+  };
+  add("favorites", "home", 100); add("opmlmyapps", "home", 80); add("opmlapplepodcasts", "", 25); add("opmlsounds", "", 26);
+  add("globalSearch", "home", 22); add("radios", "home", 20); add("opmllocal", "radios", 20); add("myMusic", "home", 11, true);
+  add("myMusicArtistsAlbumArtists", "myMusic", 9); add("myMusicArtistsAllArtists", "myMusic", 11); add("myMusicAlbums", "myMusic", 20);
+  add("randomplay", "myMusic", 60, true); add("randomtracks", "randomplay", 10); add("empty", "home", 1, true);
+  add("settingsAudio", "settings", 35, true); add("settingsXfade", "settingsAudio", 30); add("stray", "elsewhere", 1);
+  SlimPage all = Lms::parse(Json::parse("{\"count\":17,\"item_loop\":[" + l + "]}"));
+  auto menu = [&](const char* folder) { std::string s; for (auto& i : Lms::arrange(all, folder).items) { s += i.text + " "; CHECK(i.opens); } return s; };
+  CHECK_EQ(menu("home"), std::string("myMusic myMusicAlbums myMusicArtistsAlbumArtists radios globalSearch opmlapplepodcasts opmlmyapps favorites stray "));
+  CHECK_EQ(menu("myMusic"), std::string("myMusicArtistsAlbumArtists myMusicArtistsAllArtists myMusicAlbums randomplay "));
+  CHECK_EQ(menu("randomplay"), std::string("randomtracks "));
 }
 static void alarms() {
   setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
@@ -175,4 +214,4 @@ static void alarms() {
   auto noon = [&](const char* cc) { for (auto& c : countries()) if (!strcmp(c.code, cc)) { setenv("TZ", c.tz, 1); tzset(); time_t t = at(2026, 7, 1, 12, 0); tm u; gmtime_r(&t, &u); return u.tm_hour; } return -1; };
   CHECK_EQ(noon("DE"), 10); CHECK_EQ(noon("GB"), 11); CHECK_EQ(noon("US"), 16); CHECK_EQ(noon("AU"), 2); CHECK_EQ(noon("JP"), 3); CHECK_EQ(noon("BR"), 15);
 }
-void test_services() { buttons(); wifi(); bluos(); airplay(); stations(); server(); alarms(); }
+void test_services() { buttons(); wifi(); bluos(); airplay(); stations(); server(); server_menu(); alarms(); }

@@ -15,6 +15,9 @@ import (
 type Found struct {
 	Addr string `json:"addr"`
 	Open bool   `json:"open"` // remote login is on
+	// The hardware address is not known, only that its remote login is of the right kind. A person has to choose it.
+	Unsure bool   `json:"unsure"`
+	Name   string `json:"name"` // what the network calls an unsure one
 }
 
 // Network cards of Slim Devices and Logitech's Squeezeboxes. Only these are ever sent the well-known password.
@@ -81,7 +84,7 @@ func home() (near, far []string) {
 // find looks for Squeezeboxes: every address is asked for an SSH connection, which also makes the operating system
 // learn the hardware address behind it. That shows Squeezeboxes even while their remote login is still off.
 func find(ctx context.Context, list []string) []Found {
-	open := map[string]bool{}
+	open := map[string]string{} // address: how its remote login introduces itself
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	slots := make(chan bool, 256)
@@ -95,20 +98,44 @@ func find(ctx context.Context, list []string) []Found {
 			defer func() { <-slots; wg.Done() }()
 			d := net.Dialer{Timeout: time.Second}
 			if c, err := d.DialContext(ctx, "tcp", ip+":22"); err == nil {
+				b := make([]byte, 64)
+				c.SetReadDeadline(time.Now().Add(2 * time.Second))
+				n, _ := c.Read(b)
 				c.Close()
 				mu.Lock()
-				open[ip] = true
+				open[ip] = string(b[:n])
 				mu.Unlock()
 			}
 		}()
 	}
 	wg.Wait()
-	var out []Found
-	for ip, mac := range neighbours(arpTable()) {
-		if strings.HasPrefix(mac, maker) {
-			out = append(out, Found{ip, open[ip]})
+	out := sift(neighbours(arpTable()), open)
+	for i, f := range out {
+		if f.Unsure {
+			c, cancel := context.WithTimeout(ctx, time.Second)
+			if n, err := net.DefaultResolver.LookupAddr(c, f.Addr); err == nil && len(n) > 0 {
+				out[i].Name = strings.TrimSuffix(n[0], ".")
+			}
+			cancel()
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Addr < out[j].Addr })
+	return out
+}
+
+// sift picks the Squeezeboxes. macOS hides hardware addresses from programs, without an error. Then everything with
+// the same remote login program is only a guess, which other things such as routers use too.
+func sift(macs, open map[string]string) (out []Found) {
+	for ip, mac := range macs {
+		if strings.HasPrefix(mac, maker) {
+			_, on := open[ip]
+			out = append(out, Found{Addr: ip, Open: on})
+		}
+	}
+	for ip, hello := range open {
+		if macs[ip] == "" && strings.Contains(hello, "dropbear") {
+			out = append(out, Found{Addr: ip, Open: true, Unsure: true})
+		}
+	}
 	return out
 }

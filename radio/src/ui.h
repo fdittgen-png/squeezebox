@@ -5,6 +5,7 @@
 #pragma once
 #include "gfx.h"
 #include "hw.h"
+#include "lang.h"
 
 class App;
 

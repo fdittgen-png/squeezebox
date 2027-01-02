@@ -35,10 +35,10 @@ void ListScreen::draw(Canvas& c, App& a) {
   sliding_ = false;
   if (rows.empty()) {
     if (loading) { draw_spinner(c, 160, 136, 16); return; }
-    auto l = c.wrap(error.empty() ? empty : error, 17, false, 270, 4);
+    auto l = c.wrap(tr(error.empty() ? empty : error), 17, false, 270, 4);
     int y = 130 - (int)l.size() * 11;
     for (auto& s : l) { c.text(20, y, s, 17, theme::dim, false, 280, Align::Center); y += 23; }
-    if (!error.empty() && retry) c.text(20, y + 14, "Press to try again", 15, theme::accent, true, 280, Align::Center);
+    if (!error.empty() && retry) c.text(20, y + 14, tr("Press to try again"), 15, theme::accent, true, 280, Align::Center);
     return;
   }
   for (int i = 0; i < kRows && top + i < (int)rows.size(); i++) {
@@ -103,7 +103,7 @@ TextScreen::TextScreen(std::string t, bool full, std::string start, std::functio
   auto run = [&](const std::string& s) { jump_.push_back((int)keys_.size()); for (char c : s) keys_.push_back(std::string(1, c)); };
   keys_ = {kDone, kDel};
   if (full) { run("abcdefghijklmnopqrstuvwxyz"); run("ABCDEFGHIJKLMNOPQRSTUVWXYZ"); run("0123456789"); run(" .,-_!?@#$%&*+=/\\:;'\"()[]{}<>^~`|"); }
-  else { run("abcdefghijklmnopqrstuvwxyz"); run("0123456789"); jump_.push_back((int)keys_.size()); for (const char* s : {" ", ".", "-", "&", "ä", "ö", "ü", "é"}) keys_.push_back(s); }
+  else { run("abcdefghijklmnopqrstuvwxyz"); run("0123456789"); jump_.push_back((int)keys_.size()); for (const char* s : {" ", ".", "-", "&", "ä", "ö", "ü", "é", "è", "à", "ç"}) keys_.push_back(s); }
 }
 void TextScreen::draw(Canvas& c, App& a) {
   a.draw_bar(c, title_);
@@ -120,17 +120,17 @@ void TextScreen::draw(Canvas& c, App& a) {
     Color col = d ? (std::abs(d) > 2 ? theme::faint : theme::dim) : theme::on_accent;
     if (keys_[i] == kDone) c.icon(Icon::Check, x - 12, 120, 24, col);
     else if (keys_[i] == kDel) c.icon(Icon::Delete, x - 12, 120, 24, col);
-    else if (keys_[i] == " ") c.text(x - 20, 138, "space", d ? 12 : 14, col, false, 40, Align::Center);
+    else if (keys_[i] == " ") c.text(x - 20, 138, tr("space"), d ? 12 : 14, col, false, 40, Align::Center);
     else c.text(x - 20, 142, keys_[i], d ? 24 : 30, col, !d, 40, Align::Center);
   }
-  const char* names[] = {"abc", full_ ? "ABC" : "123", full_ ? "123" : "more", "#@!"};
+  const char* names[] = {"abc", full_ ? "ABC" : "123", full_ ? "123" : tr("more"), "#@!"};
   for (size_t i = 0; i < jump_.size(); i++) {
     int x = 22 + (int)i * 72;
     c.round_rect(x, 172, 20, 20, 5, theme::line);
     c.text(x, 187, std::to_string(i + 1), 13, theme::text, true, 20, Align::Center);
     c.text(x + 26, 187, names[i], 14, theme::dim);
   }
-  c.text(12, 222, "Press: enter   Back: delete   Play: done", 14, theme::faint, false, 296, Align::Center);
+  c.text(12, 222, tr("Press: enter   Back: delete   Play: done"), 14, theme::faint, false, 296, Align::Center);
 }
 bool TextScreen::event(const Event& e, App& a) {
   int n = (int)keys_.size();
@@ -168,7 +168,7 @@ void TimeScreen::draw(Canvas& c, App& a) {
     c.text(x, 140, strf("%02d", f ? min_ % 60 : min_ / 60), 56, f == field_ ? theme::on_accent : theme::text, true, 108, Align::Center);
   }
   c.text(150, 136, ":", 48, theme::text, true, 20, Align::Center);
-  c.text(12, 210, field_ ? "Turn: minutes   Press: done" : "Turn: hours   Press: minutes", 15, theme::dim, false, 296, Align::Center);
+  c.text(12, 210, field_ ? tr("Turn: minutes   Press: done") : tr("Turn: hours   Press: minutes"), 15, theme::dim, false, 296, Align::Center);
 }
 bool TimeScreen::event(const Event& e, App& a) {
   int d = e.type == Event::Turn ? e.delta : e.type == Event::Click && e.key == Key::Up ? 1 : e.type == Event::Click && e.key == Key::Down ? -1 : 0;
@@ -194,7 +194,7 @@ void NoteScreen::draw(Canvas& c, App& a) {
   auto l = c.wrap(body_, 16, false, 284, 6);
   int y = 118;
   for (auto& s : l) { c.text(18, y, s, 16, theme::text, false, 284, Align::Center); y += 21; }
-  if (!hint_.empty()) c.text(18, 230, "Press: " + lower(hint_) + (ok_ ? "   Back: cancel" : ""), 15, theme::accent, true, 284, Align::Center);
+  if (!hint_.empty()) c.text(18, 230, tr("Press: ") + lower(hint_) + (ok_ ? tr("   Back: cancel") : ""), 15, theme::accent, true, 284, Align::Center);
 }
 bool NoteScreen::event(const Event& e, App& a) {
   if (e.type == Event::Click && (e.key == Key::Ok || e.key == Key::Play)) {

@@ -52,13 +52,13 @@ class NowScreen : public Screen {
     } else if (!n.quality.empty()) c.text(144, 160, n.quality, 13, theme::faint, false, 168);
     if (!n.error.empty()) {
       y = 188;
-      for (auto& l : c.wrap(n.error, 15, false, 296, 2)) { c.text(12, y, l, 15, theme::bad, false, 296); y += 19; }
-      c.text(12, 230, "Play tries again", 14, theme::dim);
+      for (auto& l : c.wrap(tr(n.error), 15, false, 296, 2)) { c.text(12, y, l, 15, theme::bad, false, 296); y += 19; }
+      c.text(12, 230, tr("Play tries again"), 14, theme::dim);
       return;
     }
     if (n.mode == Mode::Radio) {
       if (n.waiting && n.playing) { draw_spinner(c, 26, 192, 9); c.text(48, 198, n.line3, 16, theme::dim); moving_ = true; }
-      else if (!n.playing) { c.icon(Icon::Pause, 14, 182, 20, theme::dim); c.text(44, 198, "Paused", 16, theme::dim); }
+      else if (!n.playing) { c.icon(Icon::Pause, 14, 182, 20, theme::dim); c.text(44, 198, tr("Paused"), 16, theme::dim); }
       else {
         // Artist and song, if the station sends them in the usual form
         size_t d = n.line2.find(" - ");
@@ -88,7 +88,7 @@ class NowScreen : public Screen {
   void clock(Canvas& c, App& a) {
     time_t t = time(nullptr);
     if (!clock_set()) {
-      c.text(0, 130, a.online() ? "Setting the clock" : "No network", 20, theme::dim, false, 320, Align::Center);
+      c.text(0, 130, a.online() ? tr("Setting the clock") : tr("No network"), 20, theme::dim, false, 320, Align::Center);
       return;
     }
     tm m;
@@ -96,13 +96,13 @@ class NowScreen : public Screen {
     c.text(0, 136, clock_text(t), 104, theme::text, true, 320, Align::Center);
     static const char* days[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
     static const char* months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
-    c.text(0, 174, strf("%s, %d %s", days[m.tm_wday % 7], m.tm_mday, months[m.tm_mon % 12]), 19, theme::dim, false, 320, Align::Center);
+    c.text(0, 174, strf(tr("%s, %d %s"), tr(days[m.tm_wday % 7]), m.tm_mday, tr(months[m.tm_mon % 12])), 19, theme::dim, false, 320, Align::Center);
     if (time_t nx = a.next_alarm(t)) {
       std::string s = clock_text(nx);
       int w = c.text_width(s, 16, true) + 24, x = 160 - w / 2;
       c.icon(Icon::Alarm, x, 199, 17, theme::accent);
       c.text(x + 24, 213, s, 16, theme::accent, true);
-      if (a.snoozed()) c.text(0, 234, "Power button: alarm off", 14, theme::dim, false, 320, Align::Center);
+      if (a.snoozed()) c.text(0, 234, tr("Power button: alarm off"), 14, theme::dim, false, 320, Align::Center);
     }
     if (a.battery_low()) c.icon(Icon::Battery, 290, 12, 18, theme::bad);
   }
@@ -118,10 +118,10 @@ class RingScreen : public Screen {
     NowPlaying n = a.now();
     c.icon(Icon::Alarm, 146, 8, 28, theme::accent);
     c.text(0, 112, clock_text(time(nullptr)), 84, theme::text, true, 320, Align::Center);
-    c.text(16, 142, n.mode == Mode::None ? "Alarm" : n.title, 18, theme::dim, false, 288, Align::Center);
+    c.text(16, 142, n.mode == Mode::None ? tr("Alarm") : n.title, 18, theme::dim, false, 288, Align::Center);
     c.round_rect(16, 160, 288, 40, 10, theme::accent);
-    c.text(16, 186, "Any button: 9 more minutes", 17, theme::on_accent, true, 288, Align::Center);
-    c.text(0, 224, "Power button: off", 16, theme::text, false, 320, Align::Center);
+    c.text(16, 186, tr("Any button: 9 more minutes"), 17, theme::on_accent, true, 288, Align::Center);
+    c.text(0, 224, tr("Power button: off"), 16, theme::text, false, 320, Align::Center);
   }
   bool event(const Event&, App&) override { return true; }
   bool keep() override { return true; }

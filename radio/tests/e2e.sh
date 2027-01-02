@@ -23,7 +23,7 @@ want "tells the directory"                'radio /json/url/u2'
 want "signs in at the music server"       'slim HELO device 12'
 want "searches there with typed text"     'lms search items 0 100 menu:search search:ch'
 want "plays from there"                   'slim STAT STMs'
-want "sends the volume"                   'lms mixer volume (40|55)'
+want "sends the volume"                   'lms mixer volume 46'  # 40 at the server, then 6 clicks
 want "skips"                              'lms button jump_fwd'
 want "pauses"                             'slim STAT STMp'
 want "resumes"                            'slim STAT STMr'
@@ -35,6 +35,10 @@ want "sets the volume there"              'blu /Volume\?level=30'
 want "follows its state"                  'blu /Status\?timeout=60&etag='
 want "a preset returns to the server"     'lms playlist play file:///music/'
 want "the alarm plays the last station"   'radio /stream/2'
+if [ "$house" = house.txt ]; then
+  want "shows the picture of an entry"    'lms GET /plugins/episode_'
+  for v in add insert play; do want "$v is a button" "lms episode playlist $v\$"; done
+fi
 want "shows itself in the network"        'lsdp A'
 if [ "$more" ]; then
   if grep -q "Second/CD1/1.flac" "$t/data/queue"; then echo "ok    plays from the card"; else echo "FAIL  plays from the card"; bad=1; fi

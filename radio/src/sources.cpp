@@ -49,8 +49,8 @@ void RadioSource::tick() {
   if (!e.empty()) {
     logf("radio: %s: %s", station.url.c_str(), e.c_str());
     waits_ = !a_.network();
-    error_ = waits_ ? "No network. The station starts when it is back" : stream_error(e);
-  } else if (play_->track->failed()) error_ = "This station's format is not supported";
+    error_ = waits_ ? tr("No network. The station starts when it is back") : stream_error(e);
+  } else if (play_->track->failed()) error_ = tr("This station's format is not supported");
   drop();
   if (error_.empty()) a_.finished(mode);
   a_.redraw();
@@ -66,7 +66,7 @@ std::vector<Station> RadioSource::neighbours() {
 bool RadioSource::can_skip() { return a_.stations("favs").size() > 1 || neighbours().size() > 1; }
 void RadioSource::skip(bool next) {
   auto v = neighbours();
-  if (v.empty()) { a_.toast(device::kTouch ? "Add favourites with the star to skip between them" : "Add favourites with + to skip between them", Icon::Star); return; }
+  if (v.empty()) { a_.toast(device::kTouch ? tr("Add favourites with the star to skip between them") : tr("Add favourites with + to skip between them"), Icon::Star); return; }
   int at = -1, n = (int)v.size();
   for (int i = 0; i < n; i++) if (v[i].url == station.url) at = i;
   a_.play_station(v[at < 0 ? 0 : (at + (next ? 1 : n - 1)) % n]);
@@ -74,7 +74,7 @@ void RadioSource::skip(bool next) {
 void RadioSource::recall(const std::string& b) { a_.play_station(Station::load(b)); }
 void RadioSource::now(NowPlaying& n) {
   n.title = station.name;
-  n.source = "Radio";
+  n.source = tr("Radio");
   n.image = station.logo;
   n.error = error_;
   if (!play_) return;
@@ -82,7 +82,7 @@ void RadioSource::now(NowPlaying& n) {
   auto st = play_->stream.state();
   bool sound = play_->track && play_->track->sounding();
   n.waiting = !sound || a_.audio().waiting();
-  if (n.waiting) n.line3 = st == NetStream::Connecting ? "Connecting" : st == NetStream::Reconnecting ? "Reconnecting" : "Buffering";
+  if (n.waiting) n.line3 = st == NetStream::Connecting ? tr("Connecting") : st == NetStream::Reconnecting ? tr("Reconnecting") : tr("Buffering");
   TrackInfo i = play_->track ? play_->track->info() : TrackInfo();
   n.line2 = i.title.empty() ? play_->stream.title() : i.title;
   n.quality = quality(i);
@@ -96,7 +96,7 @@ void ServerSource::start() {
     a_.post([this] { a_.take(mode); });
     return true;
   };
-  h.volume_db = [this](double db) { int v = volume_from_db(db); a_.post([this, v] { if (a_.mode() == mode) a_.follow_volume(v); }); };
+  h.volume_db = [this](double db) { int v = volume_from_db(db); a_.post([this, v] { if (a_.mode() == mode) a_.fade_volume(v); }); };
   h.changed = [this] { a_.post([this] { at_ = 0; a_.redraw(); }); };
   h.signal = [this] { return a_.signal() < 0 ? 0xFFFF : a_.signal(); };
   std::string m = a_.mac(), id;
@@ -141,7 +141,7 @@ void ServerSource::cmd(std::vector<std::string> c) {
   a_.ordered([=, this] { Lms(to, p, id).request(c); a_.post([this] { at_ = 0; }); });
 }
 void ServerSource::toggle() {
-  if (!known()) { find_at_ = 0; a_.toast("Looking for the music server", Icon::Search); return; }
+  if (!known()) { find_at_ = 0; a_.toast(tr("Looking for the music server"), Icon::Search); return; }
   cmd({"pause"});
 }
 void ServerSource::leave() {
@@ -150,7 +150,7 @@ void ServerSource::leave() {
   if (slim_) slim_->stop_local();
 }
 void ServerSource::take() { block_ = 0; a_.take(mode); }
-void ServerSource::seek(int s) { cmd({"time", std::to_string(s)}); state_.secs = s; at_ = mono_ms(); }
+void ServerSource::seek(int s) { cmd({"time", std::to_string(s)}); state_.secs = s; at_ = since_ = mono_ms(); }
 std::string ServerSource::bookmark(std::string& nm) {
   if (url.empty()) return "";
   nm = state_.title;
@@ -158,13 +158,13 @@ std::string ServerSource::bookmark(std::string& nm) {
 }
 void ServerSource::recall(const std::string& b) {
   auto f = split(b, '|');
-  if (!known()) { a_.toast("The music server is not there"); return; }
+  if (!known()) { a_.toast(tr("The music server is not there")); return; }
   if (f.size() > 1) { take(); cmd({"playlist", "play", url_decode(f[1]), url_decode(f[0])}); }
 }
 void ServerSource::favourite() {
   if (url.empty()) return;
   cmd({"favorites", "add", "url:" + url, "title:" + state_.title});
-  a_.toast("Added to the server's favourites", Icon::StarFull);
+  a_.toast(tr("Added to the server's favourites"), Icon::StarFull);
 }
 void ServerSource::poll() {
   if (busy_) return;
@@ -196,6 +196,7 @@ void ServerSource::poll() {
       if (n.title.empty()) n.title = remote;
       n.source = label();
       n.secs = (int)j["time"].i();
+      since_ = at_;
       n.total = (int)j["duration"].i();
       n.can_seek = n.total > 0;
       n.can_skip = j["playlist_tracks"].i() > 1 || j["remote"].i();
@@ -206,7 +207,11 @@ void ServerSource::poll() {
       url = t["url"].s();
       if (n.title != state_.title || n.playing != state_.playing || n.secs != state_.secs || n.image != state_.image) a_.redraw();
       state_ = n;
-      if (a_.mode() == mode) a_.publish();
+      if (a_.mode() == mode) {
+        // What is set there. The gain it sends also moves when it fades around a pause.
+        if (const Json& v = j["mixer volume"]) a_.follow_volume(std::max(0, (int)v.i()));
+        a_.publish();
+      }
     };
   });
 }
@@ -215,8 +220,8 @@ void ServerSource::now(NowPlaying& n) {
   n = state_;
   n.mode = mode;
   if (n.source.empty()) n.source = label();
-  if (lost()) { n.playing = false; n.error = "The music server does not answer"; return; }
-  if (n.playing) n.secs += (int)((mono_ms() - at_) / 1000);
+  if (lost()) { n.playing = false; n.error = tr("The music server does not answer"); return; }
+  if (n.playing) n.secs += (int)((mono_ms() - since_) / 1000);
   n.quality = quality(slim_ ? slim_->info() : TrackInfo());
 }
 
@@ -260,7 +265,7 @@ void LineInSource::start() {
     std::vector<int32_t> b(256 * 2);
     if (m.open(cfg.ctl.c_str())) { m.set("PGA Capture Switch", 1); m.set("PGA Capture Volume", 0); }
     int bits = a_.audio().bits();
-    if (!in.open(cfg.capture.c_str(), true, 44100, bits, 256, 2048)) { a_.post([this] { error_ = "Line in is not available"; a_.redraw(); }); return; }
+    if (!in.open(cfg.capture.c_str(), true, 44100, bits, 256, 2048)) { a_.post([this] { error_ = tr("Line in is not available"); a_.redraw(); }); return; }
     uint32_t own = a_.audio().begin(44100, false, 20);
     while (!p->stop) {
       int n = in.read(b.data(), 256);
@@ -277,7 +282,7 @@ void LineInSource::leave() {
   run_.reset();
   error_.clear();
 }
-void LineInSource::now(NowPlaying& n) { n.title = n.source = "Line in"; n.playing = error_.empty(); n.error = error_; }
+void LineInSource::now(NowPlaying& n) { n.title = n.source = tr("Line in"); n.playing = error_.empty(); n.error = error_; }
 
 // ---- BluOS player in another room ----
 void BluSource::cmd(const std::string& path) {
@@ -341,7 +346,7 @@ void BluSource::recall(const std::string& b) {
   auto all = a_.blu_players();
   auto p = std::find_if(all.begin(), all.end(), [&](const BluPlayer& x) { return x.name == nm; });
   if (p == all.end()) p = std::find_if(all.begin(), all.end(), [&](const BluPlayer& x) { return x.ip == addr; });
-  if (p == all.end()) { a_.toast("The BluOS player " + nm + " is not there"); return; }
+  if (p == all.end()) { a_.toast(strf(tr("The BluOS player %s is not there"), nm.c_str())); return; }
   order(*p, url_decode(f[3]), url_decode(f[0]));
 }
 void BluSource::seek(int s) { cmd(strf("/Play?seek=%d", s)); st_.secs = s; at_ = mono_ms(); }
@@ -370,5 +375,5 @@ void BluSource::now(NowPlaying& n) {
   n.total = st_.total;
   n.can_seek = n.total > 0;
   n.can_skip = true;
-  if (!st_.ok && at_) n.error = "The player does not answer";
+  if (!st_.ok && at_) n.error = tr("The player does not answer");
 }

@@ -33,8 +33,9 @@ Image Image::decode(const std::string& d, int max_w, int max_h) {
   Image out;
   int w, h, n;
   const uint8_t* p = (const uint8_t*)d.data();
-  // Decoding needs width * height * 4 bytes, and there are 64 MB on the Radio, 128 MB on the Touch.
-  if (!stbi_info_from_memory(p, (int)d.size(), &w, &h, &n) || w < 1 || h < 1 || (int64_t)w * h > 2300 * 2300) return out;
+  // Decoding needs width * height * 4 bytes, for a progressive JPEG twice that, and there are 64 MB on the Radio, 128 MB on the Touch.
+  const int most = device::kTouch ? 2300 : 1500;
+  if (!stbi_info_from_memory(p, (int)d.size(), &w, &h, &n) || w < 1 || h < 1 || (int64_t)w * h > most * most) return out;
   uint8_t* px = stbi_load_from_memory(p, (int)d.size(), &w, &h, &n, 4);
   if (!px) return out;
   out = scale(px, w, h, max_w, max_h);

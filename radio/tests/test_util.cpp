@@ -1,8 +1,27 @@
 #include <unistd.h>
 
+#include "../src/lang.h"
 #include "../src/util.h"
 #include "test.h"
+static void language() {
+  set_language("fr");
+  CHECK_EQ(std::string(tr("Settings")), std::string("Réglages"));
+  CHECK_EQ(tr(std::string("Not in the table")), std::string("Not in the table"));
+  set_language("xx");
+  CHECK_EQ(std::string(tr("Settings")), std::string("Settings"));
+  // A translation that takes other values than the original would crash.
+  auto takes = [](const std::string& s) { std::string r; for (size_t i = 0; i + 1 < s.size(); i++) if (s[i] == '%') r += s[i + 1]; return r; };
+  int n = 0;
+  for (auto& l : split(read_file(TEST_DATA "/../../src/lang.cpp"), '\n')) {
+    auto p = split(l, '"');
+    if (p.size() != 5 || !starts_with(l, "      {\"")) continue;
+    n++;
+    CHECK_EQ(takes(p[1]), takes(p[3]));
+  }
+  CHECK(n > 200);
+}
 void test_util() {
+  language();
   Json j = Json::parse("{\"a\":[1,2.5,\"x\\u00e9\\ud83d\\ude00\"],\"b\":{\"c\":true},\"n\":\"42\"}");
   CHECK_EQ(j["a"][2].s(), std::string("xé😀"));
   CHECK_EQ(j["n"].i(), (int64_t)42);

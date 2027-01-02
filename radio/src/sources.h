@@ -7,6 +7,7 @@
 #include "airplay.h"
 #include "bluos.h"
 #include "directory.h"
+#include "lang.h"
 #include "slim.h"
 #include "stream.h"
 #include "track.h"
@@ -110,7 +111,7 @@ class ServerSource : public Source {
   void favourite();                               // keeps what is playing
   void take();                                    // the user chose something there
   bool known() const { return !ip.empty(); }
-  std::string label() const { return name.empty() ? "Music server" : name; }
+  std::string label() const { return name.empty() ? tr("Music server") : name; }
   std::string ip, name, url;                      // url: of what is playing
   int port = 9000;
  private:
@@ -118,7 +119,8 @@ class ServerSource : public Source {
   bool lost() const;
   std::unique_ptr<SlimPlayer> slim_;
   NowPlaying state_;
-  int64_t at_ = 0, find_at_ = 0;
+  int64_t at_ = 0, find_at_ = 0;                  // at: of the last question, 0 to ask again soon
+  int64_t since_ = 0;                             // when state_.secs was right
   int missed_ = 0;                                // answers in a row that did not come
   bool busy_ = false, finding_ = false;
   std::atomic<int64_t> block_{0};
