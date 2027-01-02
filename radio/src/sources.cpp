@@ -96,7 +96,7 @@ void ServerSource::start() {
     a_.post([this] { a_.take(mode); });
     return true;
   };
-  h.volume_db = [this](double db) { int v = volume_from_db(db); a_.post([this, v] { if (a_.mode() == mode) a_.follow_volume(v); }); };
+  h.volume_db = [this](double db) { int v = volume_from_db(db); a_.post([this, v] { if (a_.mode() == mode) a_.fade_volume(v); }); };
   h.changed = [this] { a_.post([this] { at_ = 0; a_.redraw(); }); };
   h.signal = [this] { return a_.signal() < 0 ? 0xFFFF : a_.signal(); };
   std::string m = a_.mac(), id;
@@ -150,7 +150,7 @@ void ServerSource::leave() {
   if (slim_) slim_->stop_local();
 }
 void ServerSource::take() { block_ = 0; a_.take(mode); }
-void ServerSource::seek(int s) { cmd({"time", std::to_string(s)}); state_.secs = s; at_ = mono_ms(); }
+void ServerSource::seek(int s) { cmd({"time", std::to_string(s)}); state_.secs = s; at_ = since_ = mono_ms(); }
 std::string ServerSource::bookmark(std::string& nm) {
   if (url.empty()) return "";
   nm = state_.title;
@@ -196,6 +196,7 @@ void ServerSource::poll() {
       if (n.title.empty()) n.title = remote;
       n.source = label();
       n.secs = (int)j["time"].i();
+      since_ = at_;
       n.total = (int)j["duration"].i();
       n.can_seek = n.total > 0;
       n.can_skip = j["playlist_tracks"].i() > 1 || j["remote"].i();
@@ -206,7 +207,11 @@ void ServerSource::poll() {
       url = t["url"].s();
       if (n.title != state_.title || n.playing != state_.playing || n.secs != state_.secs || n.image != state_.image) a_.redraw();
       state_ = n;
-      if (a_.mode() == mode) a_.publish();
+      if (a_.mode() == mode) {
+        // What is set there. The gain it sends also moves when it fades around a pause.
+        if (const Json& v = j["mixer volume"]) a_.follow_volume(std::max(0, (int)v.i()));
+        a_.publish();
+      }
     };
   });
 }
@@ -216,7 +221,7 @@ void ServerSource::now(NowPlaying& n) {
   n.mode = mode;
   if (n.source.empty()) n.source = label();
   if (lost()) { n.playing = false; n.error = "The music server does not answer"; return; }
-  if (n.playing) n.secs += (int)((mono_ms() - at_) / 1000);
+  if (n.playing) n.secs += (int)((mono_ms() - since_) / 1000);
   n.quality = quality(slim_ ? slim_->info() : TrackInfo());
 }
 

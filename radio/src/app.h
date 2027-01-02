@@ -111,6 +111,7 @@ class App {
   void turn(int d);
   void set_volume(int v, bool show = true, bool tell = true);  // our own
   void follow_volume(int v);                          // the music server wants it, unless the knob is being turned
+  void fade_volume(int v);                            // the music server fades around a pause: heard, neither shown nor kept
   void set_mute(bool m);
   void set_power(bool on);
   bool power() const { return power_; }
@@ -198,7 +199,7 @@ class App {
   void open_genres();
   void open_countries(bool pick, std::function<void(const Country&)> f);
   void open_server();
-  void open_page(const std::string& title, std::vector<std::string> cmd);  // no command: the top menu
+  void open_page(const std::string& title, std::vector<std::string> cmd);  // no command: the top menu; "folder", ID: a part of it
   void fill_page(const std::shared_ptr<ListScreen>& s, const std::shared_ptr<SlimPage>& p);
   void use_item(const std::shared_ptr<SlimPage>& p, size_t i, const std::string& verb);
   void open_blu();
@@ -240,13 +241,14 @@ class App {
   bool ord_busy_ = false;
   std::atomic<int> trash_{0};
   // Pictures come from slow servers all over the world. They must not hold up a command or a list.
-  Pool jobs_{3}, pictures_{2};
+  Pool jobs_{3}, pictures_{device::kTouch ? 2 : 1, 15};  // pictures only get the time that sound leaves; one large one at a time fits on the Radio
   bool looking_ = false;          // the job that asks the hardware is on its way
   std::atomic<bool> quit_{false};
   int code_ = 0;
   bool dirty_ = true;
   int64_t last_input_ = 0, last_tick_ = 0, last_slow_ = 0, last_frame_ = 0;
   int seconds_ = -1;              // of the song, as last drawn
+  std::string home_now_;  // what the home screen says about the music
 
   // screens
   std::vector<std::shared_ptr<Screen>> stack_;
@@ -254,7 +256,7 @@ class App {
   std::string toast_;
   Icon toast_icon_ = Icon::Info;
   int64_t toast_since_ = 0, toast_until_ = 0, vol_until_ = 0;
-  struct Pic { std::string key; Image im; bool done = false; std::shared_ptr<std::atomic<bool>> wanted; };
+  struct Pic { std::string key; Image im; bool done = false; std::shared_ptr<std::atomic<bool>> wanted; int tries = 0; int64_t again = 0; };
   std::list<Pic> pics_;
 
   // playing

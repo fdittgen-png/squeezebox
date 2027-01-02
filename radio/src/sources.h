@@ -118,7 +118,8 @@ class ServerSource : public Source {
   bool lost() const;
   std::unique_ptr<SlimPlayer> slim_;
   NowPlaying state_;
-  int64_t at_ = 0, find_at_ = 0;
+  int64_t at_ = 0, find_at_ = 0;                  // at: of the last question, 0 to ask again soon
+  int64_t since_ = 0;                             // when state_.secs was right
   int missed_ = 0;                                // answers in a row that did not come
   bool busy_ = false, finding_ = false;
   std::atomic<int64_t> block_{0};

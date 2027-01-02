@@ -158,7 +158,7 @@ void App::open_page(const std::string& title, std::vector<std::string> cmd) {
   s->retry = [=, this] {
     async([=, this]() -> std::function<void()> {
       Lms l(ip, port, id);
-      auto p = std::make_shared<SlimPage>(cmd.empty() ? l.home() : l.page(cmd));
+      auto p = std::make_shared<SlimPage>(cmd.empty() ? l.home() : cmd[0] == "folder" ? l.home(cmd[1]) : l.page(cmd));
       return [this, w, p] {
         auto s = w.lock();
         if (!s) return;
@@ -173,6 +173,19 @@ void App::open_page(const std::string& title, std::vector<std::string> cmd) {
   s->retry();
   push(s);
 }
+// For lines without a picture: the usual entries of the top menu, and searches.
+static Icon menu_icon(const SlimItem& it) {
+  std::string id = it.raw["id"].s();
+  auto has = [&](const char* s) { return id.find(s) != std::string::npos; };
+  if (it.input || has("Search")) return Icon::Search;
+  if (id == "favorites" || it.raw["style"].s() == "item_fav") return Icon::Star;
+  if (id == "radios") return Icon::Radio;
+  if (id == "randomplay") return Icon::Shuffle;
+  if (has("myMusicArtists")) return Icon::Person;
+  if (has("myMusicAlbums") || id == "myMusicNewMusic") return Icon::Disc;
+  if (id == "myMusic") return Icon::Music;
+  return it.opens ? Icon::Folder : it.playable ? Icon::Music : Icon::Info;
+}
 void App::fill_page(const List& s, const std::shared_ptr<SlimPage>& p) {
   Lms l(server_.ip, server_.port, "");
   for (size_t i = 0; i < p->items.size(); i++) {
@@ -183,8 +196,13 @@ void App::fill_page(const List& s, const std::shared_ptr<SlimPage>& p) {
     r.check = it.check;
     r.arrow = it.opens && it.check < 0;
     r.image = l.art_url(it.icon, 40);
-    r.icon = it.opens || it.playable ? Icon::Folder : Icon::Info;
-    if (it.playable && !it.opens) r.icon = Icon::Music;
+    r.icon = menu_icon(it);
+    if (!it.order.empty()) {
+      r.icon = it.order == "play" ? Icon::Play : it.order == "insert" ? Icon::Next : Icon::Plus;
+      if (it.playable) r.ok = r.play = [this, p, i] { use_item(p, i, "go"); };
+      s->rows.push_back(r);
+      continue;
+    }
     if (!it.passive && (it.opens || it.playable)) r.ok = [this, p, i] { use_item(p, i, p->items[i].opens ? "go" : "play"); };
     if (it.playable) {
       r.play = [this, p, i] { use_item(p, i, "play"); };
@@ -208,6 +226,7 @@ void App::fill_page(const List& s, const std::shared_ptr<SlimPage>& p) {
 }
 void App::use_item(const std::shared_ptr<SlimPage>& p, size_t i, const std::string& verb) {
   const SlimItem& it = p->items[i];
+  if (it.raw["isANode"].i()) { open_page(it.text, {"folder", it.raw["id"].s()}); return; }
   if (it.input && verb == "go") {
     std::string title = it.raw["input"]["title"].s(it.text);
     push(std::make_shared<TextScreen>(title, false, "", [this, p, i, title](std::string t) {
@@ -219,6 +238,13 @@ void App::use_item(const std::shared_ptr<SlimPage>& p, size_t i, const std::stri
     return;
   }
   auto cmd = Lms::action(*p, it, verb);
+  if (!it.order.empty()) {
+    if (cmd.empty()) cmd = Lms::action(*p, it, "play");
+    if (it.order == "play") { server_.take(); show_now(); }
+    else { toast("Added to the queue", Icon::Check); back(); }
+    server_.cmd(cmd);
+    return;
+  }
   if (cmd.empty()) return;
   // Menus answer with a list; everything else is an order to the server.
   bool menu = verb == "go" && it.check < 0 && !it.raw["actions"]["do"] && it.raw["nextWindow"].s().empty();
