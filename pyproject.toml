@@ -17,11 +17,16 @@ Issues = "https://github.com/fdittgen-png/squeezebox/issues"
 dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
+    "pytest-asyncio>=0.23.0",
     "ruff>=0.4.0",
 ]
 
 [project.scripts]
 squeezebox-tools = "tools.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["tools", "tools.*"]
+namespaces = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
