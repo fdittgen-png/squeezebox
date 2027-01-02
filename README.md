@@ -48,8 +48,8 @@ Why the music services do not play on their own: [the reasons, with sources](rad
 
 ## Install
 
-With one app for Windows, for both devices. It finds the device in the network, starts a trial that changes nothing,
-installs, and brings the original software back.
+With one app for Windows or the Mac. It finds the Radio in the network, starts a trial that changes nothing,
+installs, and brings the original software back. It refuses a Touch for now.
 
 - **[Download SqueezeboxSetup.exe](https://github.com/fdittgen-png/squeezebox/raw/downloads/SqueezeboxSetup.exe)** for Windows ([version, checksum and sources](https://github.com/fdittgen-png/squeezebox/tree/downloads#readme))
 - **[How to install](radio/docs/install.md)**, and how to go back

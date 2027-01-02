@@ -205,11 +205,15 @@ class Lms(Quiet):
                 {"id": "ytmusic", "node": "home", "text": "YouTube Music", "weight": 20, "actions": {"go": {"cmd": ["ytmusic", "items"], "params": {"menu": "ytmusic"}}}},
                 {"id": "favorites", "node": "home", "text": "Favorites", "weight": 5, "actions": {"go": {"cmd": ["favorites", "items"], "params": {"menu": "favorites"}}}},
                 {"id": "search", "node": "home", "text": "Search", "weight": 30, "input": {"len": 1, "title": "Search music"}, "actions": {"go": {"cmd": ["search", "items"], "params": {"menu": "search", "search": "__TAGGEDINPUT__"}}}},
+                {"id": "episode", "node": "home", "text": "Episode", "weight": 40, "window": {"icon-id": "plugins/episode.png"}, "actions": {"go": {"cmd": ["episode", "items"]}}},
                 {"id": "settingsAlarm", "node": "settings", "text": "Alarm", "actions": {"go": {"cmd": ["alarmsettings"]}}}])
         elif cmd[0] == "status" and "menu:menu" not in cmd:
             t = time.time() - Server.started if Server.playing == "play" else 0
             r = {"mode": Server.playing, "time": t, "duration": 215, "playlist_tracks": 3, "mixer volume": Server.volume,
                  "playlist_loop": [{"title": T[Server.track], "artist": "Die Attrappen", "album": "Probealbum", "url": "file:///music/%d.flac" % Server.track, "coverid": "c%d" % Server.track}]}
+        elif cmd[:2] == ["episode", "items"]:
+            r = menu([{"text": t, "style": "item_" + v, "actions": {"go": {"cmd": ["episode", "playlist", v], "nextWindow": w}}}
+                      for t, v, w in (("Add to end", "add", "parentNoRefresh"), ("Play next", "insert", "parentNoRefresh"), ("Start", "play", "nowPlaying"))])
         elif cmd[1:2] == ["items"] or cmd[0] == "status":
             tag = [c for c in cmd if c.startswith("search:")]
             start = int(cmd[2]) if len(cmd) > 2 and cmd[2].isdigit() else 0

@@ -47,17 +47,21 @@ time_t AlarmClock::next(time_t now) const {
 bool AlarmClock::due(time_t now, AlarmEntry& out) {
   bool fresh = now / 60 != minute_;
   minute_ = now / 60;
-  if (now < kClockValid || ringing()) return false;
-  if (snoozed() && now >= again_) { out = now_; return true; }
-  if (!fresh) return false;
-  for (auto& a : list) {
+  if (now < kClockValid) return false;
+  const AlarmEntry* first = nullptr;
+  // All of this minute, also while another one rings: "once" is over then and must not wait for tomorrow.
+  if (fresh) for (auto& a : list) {
     time_t n = a.next(now - now % 60 - 1);
     if (!n || n / 60 != now / 60) continue;
-    out = a;
+    if (!first) first = &a;
     if (a.repeat == 3) a.on = false;
-    return true;
   }
-  return false;
+  if (ringing()) return false;
+  if (snoozed() && now >= again_) { out = now_; return true; }
+  if (!first) return false;
+  out = *first;
+  out.on = true;
+  return true;
 }
 void AlarmClock::ring(const AlarmEntry& a, int loudness, int64_t ms) {
   state_ = Ringing;

@@ -5,13 +5,18 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <sys/resource.h>
 #include <thread>
 #include <vector>
 
 class Pool {
  public:
-  explicit Pool(int threads) {
-    for (int i = 0; i < threads; i++) th_.emplace_back([this] { run(); });
+  // nice: 0 to 19, the higher the more the threads give way to others.
+  explicit Pool(int threads, int nice = 0) {
+    for (int i = 0; i < threads; i++) th_.emplace_back([this, nice] {
+      if (nice) setpriority(PRIO_PROCESS, 0, nice);  // on Linux this is only this thread
+      run();
+    });
   }
   ~Pool() { close(); }
   void add(std::function<void()> job) {

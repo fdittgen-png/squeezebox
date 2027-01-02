@@ -1,4 +1,5 @@
 #include "directory.h"
+#include "lang.h"
 
 #include <algorithm>
 #include <cctype>
@@ -8,7 +9,7 @@
 #include "net.h"
 
 std::string Station::detail() const {
-  std::string r = country, q = codec == "UNKNOWN" ? "" : codec == "AAC+" ? "AAC" : codec;
+  std::string r = tr(country), q = codec == "UNKNOWN" ? "" : codec == "AAC+" ? "AAC" : codec;
   if (bitrate > 0 && bitrate <= 2000) q += strf("%s%d", q.empty() ? "" : " ", bitrate);
   return r + (r.empty() || q.empty() ? "" : "  \xC2\xB7  ") + q;
 }
@@ -60,7 +61,7 @@ bool Directory::query(Http& h, const std::string& path, Json& out, std::string* 
     return true;
   }
   logf("directory: %s", e.c_str());
-  if (err) *err = e == "No network" ? e : "The station directory does not answer";
+  if (err) *err = e == "No network" ? tr(e) : tr("The station directory does not answer");
   return false;
 }
 

@@ -56,18 +56,22 @@ Not possible, and why:
 
 | Control | Does |
 |---|---|
-| Large knob | Turn: move. Press: choose. On the playing screen, press for favourites, presets and the sleep timer |
+| Large knob | Turn: move. Press: choose. On the playing screen, turn for the queue or the favourite stations, press for favourites, presets, shuffle, repeat and the sleep timer |
 | Volume knob | Turn: volume, separately for loudspeaker and headphones. Press: mute |
 | 1 to 6 | Press: play. Hold: save what is playing: a station, music from the server, or what was started from here on a BluOS player |
 | + | Keeps the station in the favourites, or adds the marked piece to the queue |
 | Play, Pause | Pause held: stop |
-| Previous, next | Skip. With radio: through the favourites |
+| Previous, next | Skip. With radio: through the favourites. In an episode of the Apple Podcasts plugin: 15 seconds back, 30 forward (set in its menu). Held there: the previous or next episode of the queue |
 | Home | Home screen, and from there back to what is playing |
 | Back | One step back. Held: home screen |
 | Alarm | Alarm settings. While it rings, every button except power and pause means nine more minutes, and power during these minutes switches the alarm off |
 | Power | Clock, or on. A station that was playing goes on. Held: really off |
 
+The row Settings, Standby, "Clock face" (Cadran) chooses one of six for the clock (switched off, or nothing chosen): Digital, Analog, Big digits, Rings, 24 hours, Clock and calendar.
+
 The infrared remote control works too. Settings are saved in `/etc/sbradio`.
+
+Settings, Display, Theme: black (the default), light, blue or green. The clock stays black while the Radio is off.
 
 ## How it is made
 

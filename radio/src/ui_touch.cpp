@@ -70,7 +70,7 @@ void ListScreen::draw_row(Canvas& c, App& a, Row& r, int i, int y, int h) {
   if (on) c.round_rect(6, y + 1, W - 12, h - 2, 10, theme::accent);
   else if (i == press_) c.round_rect(6, y + 1, full, h - 2, 10, kDown);
   else c.rect(18, y + h - 1, full - 24, 1, theme::panel);
-  Color fg = on ? theme::on_accent : theme::text, sub = on ? Color{70, 48, 4} : theme::dim;
+  Color fg = on ? theme::on_accent : theme::text, sub = on ? theme::on_accent_dim : theme::dim;
   int x = 18;
   const Image* im = r.image.empty() || fabs(speed_) > 1500 ? nullptr : a.image(r.image, 44);
   if (im && *im) { c.image(*im, x + (44 - im->w) / 2, y + (h - im->h) / 2, 5); x += 58; }

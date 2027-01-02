@@ -1,7 +1,9 @@
 // Fixed point signal processing. The Radio's ARM926 has no floating point unit, so everything per sample
 // is integer: samples are 32 bit with full scale at 2^27 (24 dB of headroom), products are 64 bit.
 #pragma once
+#include <algorithm>
 #include <cstdint>
+#include <mutex>
 #include <vector>
 
 namespace dsp {
@@ -12,6 +14,8 @@ struct Coef { int32_t b0, b1, b2, a1, a2; };  // Q28, a1/a2 already negated
 Coef highpass(double f, double q, double rate);
 Coef lowpass(double f, double q, double rate);
 Coef peak(double f, double q, double db, double rate);
+Coef low_shelf(double f, double db, double rate);   // slope 1
+Coef high_shelf(double f, double db, double rate);
 Coef negate(Coef c);
 
 // Direct form I with the rounding error fed back, which keeps low frequency sections silent.
@@ -55,6 +59,43 @@ class Speaker {
  private:
   Biquad eq_[kEq], lp_, hp_;
   Limiter lim_t_, lim_w_;
+};
+
+// Bass, middle and treble for the Radio. Interleaved stereo, in place. A change fades from the old filter to the new
+// one over 512 frames, both fed the same input, so the level never jumps.
+class Tone {
+ public:
+  static constexpr int kMax = 6;
+  void init(double rate);
+  void set(int bass, int mid, int treble);  // dB, clamped to -kMax..kMax; free when nothing changed
+  void reset();                             // clears the filter state, keeps the levels
+  void run(int32_t* lr, int frames);
+
+ private:
+  struct Band {
+    Biquad cur[2], old[2];
+    int db = 0, fade = 0;  // frames left in the fade
+    void set(Coef c, int db_now);
+    void run(int32_t* x, int n, int ch);
+    void step(int n) { fade = std::max(0, fade - n); }
+    bool on() const { return db || fade; }
+  };
+  Band band_[3];  // bass, mid, treble
+  double rate_ = 44100;
+};
+// The gain of the three bands together at frequency f, in dB: the curve that Tone applies to a sine.
+double tone_db(double f, int bass, int mid, int treble, double rate);
+
+// Levels of the spectrum for the equaliser screen: 28 bands from 40 Hz to 16 kHz, 0 to 100 (100 is a full scale sine,
+// 0 is -60 dB or less). Integer FFT of the newest 512 frames, as mono.
+class Spectrum {
+ public:
+  static constexpr int kBars = 28;
+  void feed(const int32_t* lr, int frames);  // sound thread: keeps only the newest 512 frames, never waits for the FFT
+  void bars(uint8_t* out, double rate);      // screen: the levels of the last frames at this sample rate
+ private:
+  std::mutex m_;
+  int32_t buf_[512] = {};
 };
 
 // Volume that moves smoothly to its target, so that the knob never clicks.

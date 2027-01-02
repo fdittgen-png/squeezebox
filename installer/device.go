@@ -8,6 +8,10 @@ type Device struct {
 	Name     string // for people
 	Hardware string // part of "Hardware" in /proc/cpuinfo, lower case
 
+	// Install by adding files to the system (place.sh) instead of writing a new system. That is the way that has been
+	// used on a real device. This version of the setup app only serves devices that have it.
+	Files bool
+
 	Program    string // our program, and the prefix of its helpers
 	Supervisor string // the script that keeps it running
 
@@ -65,7 +69,7 @@ var expect = [][2]string{
 
 var devices = []*Device{
 	{
-		ID: "baby", Name: "Squeezebox Radio", Hardware: "baby",
+		ID: "baby", Name: "Squeezebox Radio", Hardware: "baby", Files: true,
 		Program: "sbradio", Supervisor: "sbradio-run",
 		BaseURL:    "https://downloads.sourceforge.net/project/lmsclients/squeezeos/baby_9.0.2_r17164.zip",
 		BaseSHA256: "465c81c258d8fb9058d8f6581887c7ab3eb666a506a1957bbe49bcc6837555dd",
