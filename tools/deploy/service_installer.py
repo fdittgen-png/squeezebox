@@ -9,11 +9,8 @@ from __future__ import annotations
 
 import shlex
 import subprocess
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
-
-from tools.device.connector import DeviceConfig
-
+from dataclasses import dataclass
+from typing import Dict, List, Tuple
 
 # ---------------------------------------------------------------------------
 # Data classes

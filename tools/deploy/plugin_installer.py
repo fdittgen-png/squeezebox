@@ -15,8 +15,7 @@ from __future__ import annotations
 import socket
 import urllib.parse
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
-
+from typing import Dict, List, Tuple
 
 # ---------------------------------------------------------------------------
 # Data model
@@ -346,7 +345,7 @@ class PluginInstaller:
             lines.append(f"Min LMS Version: {plugin.min_lms_version}")
             requires = "Yes" if plugin.requires_account else "No"
             lines.append(f"Requires Paid Account: {requires}")
-            lines.append(f"\nSetup Steps:")
+            lines.append("\nSetup Steps:")
             lines.append(plugin.setup_instructions)
 
         lines.append("\n" + "=" * 60)
