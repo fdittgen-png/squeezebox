@@ -5,6 +5,8 @@ int g_fail = 0, g_checks = 0;
 void test_dsp(); void test_decode(); void test_stream(); void test_util(); void test_services(); void test_alarm(); void test_app();
 #if SB_TOUCH
 void test_touch(); void test_media(); void test_player(); void test_gapless();
+#else
+void test_sink();
 #endif
 // tests [NAME...]: all of them, or only these. Parts can run side by side.
 int main(int n, char** v) {
@@ -13,6 +15,8 @@ int main(int n, char** v) {
       {"util", test_util}, {"services", test_services}, {"dsp", test_dsp}, {"decode", test_decode}, {"stream", test_stream}, {"alarm", test_alarm}, {"app", test_app},
 #if SB_TOUCH
       {"touch", test_touch}, {"media", test_media}, {"player", test_player}, {"gapless", test_gapless},
+#else
+      {"sink", test_sink},
 #endif
   };
   for (auto& t : all) {

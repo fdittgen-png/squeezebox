@@ -24,6 +24,7 @@ class RadioSink : public Sink {
   }
   bool open(int rate) override {
     close();
+    rate_ = rate;
     out_hp_ = headphones;
     if (!cfg_.wav.empty()) {
       if (!wav_.open(cfg_.wav, rate)) return false;
@@ -46,8 +47,10 @@ class RadioSink : public Sink {
     wav_.close();
     level = 0;
   }
+  // The sound chip takes left and right in turn from a small buffer. Stopped and started again, it finds there what was
+  // left, and an odd number of samples exchanges the two: the tweeter gets the bass. Only closing the device empties
+  // that buffer. So the output runs on, and what it already has (93 ms at most) is heard. Found by LeZerb on a real Radio.
   void drop() override {
-    out_.drop();
     spk_.reset();
     hp_lim_.reset();
     gain_.jump(0);
@@ -55,6 +58,7 @@ class RadioSink : public Sink {
   int delay() override { return wav_ ? 0 : out_.delay(); }
   int rate_for(int in) override { return dsp::output_rate_for(in); }
   bool play(int32_t* lr, int frames) override {
+    int gaps = out_.xruns;
     if (out_hp_ != headphones) switch_output();
     apply_volume(false);
     measure(lr, frames);
@@ -66,6 +70,7 @@ class RadioSink : public Sink {
     if (wav_) wav_.write(lr, frames * (bits == 24 ? 8 : 4), frames);
     else if (out_.write(lr, frames) < 0) return false;
     xruns = out_.xruns;
+    if (out_.xruns != gaps) return open(rate_);  // a gap has stopped the output: see drop()
     return true;
   }
   void watch(std::atomic<bool>& stop) override {
@@ -118,8 +123,7 @@ class RadioSink : public Sink {
       spk_.reset();
       if (real) {
         std::vector<int32_t> zero(kPeriod * 2, 0);
-        for (int left = out_.delay() + kPeriod; left > 0; left -= kPeriod) out_.write(zero.data(), kPeriod);
-        out_.drop();  // whatever is left is silence
+        for (int left = kBuffer; left > 0; left -= kPeriod) out_.write(zero.data(), kPeriod);  // then only silence is left
       }
       apply_volume(true);
       if (real) mix_.set_enum("Endpoint", "Speaker");
@@ -130,7 +134,7 @@ class RadioSink : public Sink {
   Pcm out_;
   WavOut wav_;
   bool out_hp_ = false;
-  int ana_ = -1;
+  int ana_ = -1, rate_ = 0;
   dsp::Gain gain_;
   dsp::Limiter hp_lim_;
   dsp::Speaker spk_;

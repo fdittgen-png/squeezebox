@@ -26,7 +26,7 @@ class Sink {
   virtual bool open(int rate) = 0;
   virtual void close() = 0;
   virtual bool play(int32_t* lr, int frames) = 0;  // blocks; changes the samples; false when the device is gone
-  virtual void drop() = 0;                     // forget what has not been heard yet
+  virtual void drop() = 0;                     // other sound comes: forget what has not been heard yet, if the device can
   virtual int delay() = 0;                     // frames between now and the converter
   virtual int rate_for(int in_rate) = 0;       // the best rate for this material; any thread
   virtual bool stale() { return false; }       // another output was chosen or plugged in: open again

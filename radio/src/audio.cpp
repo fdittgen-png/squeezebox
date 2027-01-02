@@ -150,7 +150,7 @@ void Audio::run() {
     if (flush_) {
       flush_ = false;
       if (out_rate_) sink_->drop();
-      delay_ = 0;
+      delay_ = out_rate_ ? sink_->delay() : 0;
     }
     bool have = fill_ && !paused_ && !hold_;
     if (!have) {
