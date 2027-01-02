@@ -13,8 +13,10 @@ yet: please start with the trial, which installs nothing. [How to install](radio
 
 ## Status
 
-As of 23 December 2026. **Neither firmware has run on a real device yet.** The next step is the trial on a real
-Radio and a real Touch. It runs from memory and installs nothing.
+As of 2 January 2027. **The Radio's firmware is in daily use on one real Radio**, with [changes that are being merged
+one by one](https://github.com/fdittgen-png/squeezebox/issues/114). Its files were added next to the original software; nobody has reported
+flashing the image yet. **The Touch's firmware has not run on a real device yet.** The next step there is the trial: it runs from
+memory and installs nothing.
 
 | | Squeezebox Radio | Squeezebox Touch |
 |---|---|---|
@@ -24,9 +26,10 @@ Radio and a real Touch. It runs from memory and installs nothing.
 | Start, screen and trial in an emulator, with the original system files | Yes, with the original kernel | Yes, with a newer kernel |
 | Installing, with the original flash tools on a simulated chip | Yes | Yes |
 | Going back to the original software, on a simulated chip | Yes | Yes |
-| Sound on the real converters and sockets | **Not tested** | **Not tested** |
-| Buttons, knobs, touch panel, sensors, Wi-Fi on the real device | **Not tested** | **Not tested** |
-| Starting after installation on the real device | **Not tested** | **Not tested** |
+| Sound on the real converters and sockets | Yes: loudspeaker, headphones, line in | **Not tested** |
+| Buttons, knobs, touch panel, Wi-Fi on the real device | In daily use, not checked one by one | **Not tested** |
+| Light sensor, infrared remote control, battery on the real device | **Not tested** | **Not tested**, has no battery |
+| Starting after installation on the real device | Yes, with added files. **Not tested** after flashing | **Not tested** |
 
 What each of them does, and how it was checked in detail: [Radio](radio/README.md), [Touch](radio/docs/touch.md).
 
