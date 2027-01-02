@@ -12,7 +12,8 @@ This page is about both. **What only the Touch has is in [docs/touch.md](docs/to
 
 ## State
 
-**Neither has run on a real device yet.** What has been checked for the Radio, and how
+**The Radio's firmware is in daily use on one real Radio**, with [changes that are being merged one by one](https://github.com/fdittgen-png/squeezebox/issues/114).
+**The Touch's has not run on a real device yet.** What has been checked for the Radio, and how
 ([the same for the Touch](docs/touch.md#state)):
 
 | Checked | How |
@@ -24,7 +25,12 @@ This page is about both. **What only the Touch has is in [docs/touch.md](docs/to
 | Trial, installing, going back | With the setup app: the trial on the Radio's own kernel and original software in QEMU, the flash memory with the original flash tools on a simulated chip |
 | Live radio | Grand Sud FM, RTL2, RMC and SWR3 were found and played from the internet by this code on a PC, on 23 December 2026 |
 | Loudspeaker tuning | Measured on the original signal processing library, matched to 0.004 dB. Not measured acoustically |
-| Knobs, buttons, light sensor, battery, Wi-Fi, real sound, starting after installation | **Only from the driver sources.** Needs a real Radio |
+| Loudspeaker, Wi-Fi, knobs and buttons | On one real Radio, in daily use. The buttons were not checked one by one |
+| Headphones, line in | Tried on the same Radio |
+| Internet radio, music server, BluOS, alarm | On the same Radio |
+| AirPlay | On the same Radio, from iPhone and Mac. Needs [these changes](https://github.com/fdittgen-png/squeezebox/pull/111) for the Radio's kernel |
+| Starting after installation, going back | On the same Radio, with the files added next to the original software over SSH. **Not after flashing** |
+| Light sensor, infrared remote control, battery | **Only from the driver sources.** Still to be tested on a real Radio |
 
 **To try or install it, use the setup app for Windows: see [docs/install.md](docs/install.md).**
 

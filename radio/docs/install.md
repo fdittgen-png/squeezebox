@@ -1,8 +1,8 @@
 # Installing on a Squeezebox Radio or Touch
 
 Replacing firmware can leave a device unusable. This image changes neither the boot loader nor the kernel,
-and the device keeps the previous version as a backup, but nobody has installed it on a real Radio or Touch yet.
-Do the trial first.
+and the device keeps the previous version as a backup, but nobody has reported flashing it to a real Radio or Touch yet.
+The program itself runs on a real Radio, where its files were added next to the original software. Do the trial first.
 
 ## With the setup app for Windows
 
